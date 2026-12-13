@@ -1,4 +1,5 @@
 import { PasswordService } from './password.service.js';
+import { LoginDto } from '../dto/auth.dto.js';
 
 describe('PasswordService', () => {
   const passwords = new PasswordService();
@@ -19,5 +20,18 @@ describe('PasswordService', () => {
     await expect(
       passwords.verify('a-long-test-password', undefined),
     ).resolves.toBe(false);
+  });
+});
+
+describe('LoginDto', () => {
+  it('uses username as the login identifier', () => {
+    const login = Object.assign(new LoginDto(), {
+      username: 'super_admin_shadow',
+      password: 'a-secure-password',
+    });
+
+    expect(login.username).toBe('super_admin_shadow');
+    expect(login.password).toBe('a-secure-password');
+    expect('email' in login).toBe(false);
   });
 });

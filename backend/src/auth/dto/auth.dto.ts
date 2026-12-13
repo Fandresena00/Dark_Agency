@@ -1,8 +1,9 @@
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import { IsString, Matches, MinLength } from 'class-validator';
 
 export class LoginDto {
-  @IsEmail()
-  email!: string;
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_]{3,32}$/)
+  username!: string;
 
   @IsString()
   @MinLength(1)

@@ -5,11 +5,16 @@ import { AppModule } from '../app.module.js';
 import { PasswordService } from './services/password.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
+const username = (
+  process.env.BOOTSTRAP_SUPER_ADMIN_USERNAME ?? 'super_admin_shadow'
+)
+  .trim()
+  .toLowerCase();
 const email = process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL?.trim().toLowerCase();
 const password = process.env.BOOTSTRAP_SUPER_ADMIN_PASSWORD;
-if (!email || !password || password.length < 16) {
+if (!/^[a-z0-9_]{3,32}$/.test(username) || !password || password.length < 16) {
   throw new Error(
-    'Set BOOTSTRAP_SUPER_ADMIN_EMAIL and a BOOTSTRAP_SUPER_ADMIN_PASSWORD of at least 16 characters',
+    'Set a valid BOOTSTRAP_SUPER_ADMIN_USERNAME and a BOOTSTRAP_SUPER_ADMIN_PASSWORD of at least 16 characters',
   );
 }
 
@@ -26,15 +31,16 @@ try {
   const passwordHash = await app.get(PasswordService).hash(password);
   await prisma.user.create({
     data: {
-      email,
       name: process.env.BOOTSTRAP_SUPER_ADMIN_NAME ?? 'Super Admin',
+      username,
+      email: email || null,
       passwordHash,
       role: UserRole.SUPER_ADMIN,
       isActive: true,
       activatedAt: new Date(),
     },
   });
-  console.log(`Created the unique SUPER_ADMIN account: ${email}`);
+  console.log('Created the unique SUPER_ADMIN account.');
 } finally {
   await app.close();
 }

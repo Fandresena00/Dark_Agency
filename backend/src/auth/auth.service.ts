@@ -34,10 +34,10 @@ export class AuthService {
     return this.jwt.signAsync({ sub: userId, sid: sessionId });
   }
 
-  async login(email: string, password: string, request: Request) {
-    const normalizedEmail = email.trim().toLowerCase();
+  async login(username: string, password: string, request: Request) {
+    const normalizedUsername = username.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
-      where: { email: normalizedEmail },
+      where: { username: normalizedUsername },
     });
     const validPassword = await this.passwords.verify(
       password,
@@ -67,7 +67,7 @@ export class AuthService {
 
     await this.prisma.loginAttempt.create({
       data: {
-        identifier: normalizedEmail,
+        identifier: normalizedUsername,
         userId: user?.id,
         ipAddress: request.ip,
         succeeded: accepted,

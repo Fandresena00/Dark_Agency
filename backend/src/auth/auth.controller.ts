@@ -68,7 +68,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const tokens = await this.auth.login(body.email, body.password, request);
+    const tokens = await this.auth.login(body.username, body.password, request);
     this.setTokens(response, tokens);
     return { user: tokens.user, expiresAt: tokens.refreshExpiresAt };
   }

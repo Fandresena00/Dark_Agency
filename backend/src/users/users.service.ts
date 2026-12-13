@@ -21,23 +21,26 @@ export class UsersService {
   async create(dto: CreateUserDto, actorRole: UserRole) {
     const role = dto.role ?? UserRole.VIRTUAL_ASSISTANT;
     this.assertRoleAssignable(role, actorRole);
-    if (
-      await this.prisma.user.findUnique({
-        where: { email: dto.email.toLowerCase() },
-      })
-    ) {
-      throw new ConflictException('Cette adresse e-mail est déjà utilisée');
+    try {
+      return await this.prisma.user.create({
+        data: {
+          username: dto.username.trim().toLowerCase(),
+          email: dto.email?.trim().toLowerCase() || null,
+          name: dto.name?.trim(),
+          passwordHash: await this.passwords.hash(dto.password),
+          role,
+          activatedAt: new Date(),
+        },
+        select: this.publicFields(),
+      });
+    } catch (error) {
+      if (this.isUniqueViolation(error)) {
+        throw new ConflictException(
+          'Le username ou l’adresse e-mail est déjà utilisé',
+        );
+      }
+      throw error;
     }
-    return this.prisma.user.create({
-      data: {
-        email: dto.email.trim().toLowerCase(),
-        name: dto.name?.trim(),
-        passwordHash: await this.passwords.hash(dto.password),
-        role,
-        activatedAt: new Date(),
-      },
-      select: this.publicFields(),
-    });
   }
 
   list(page = 1, limit = 25, actorRole: UserRole = UserRole.ADMIN) {
@@ -78,6 +81,9 @@ export class UsersService {
       return await this.prisma.user.update({
         where: { id },
         data: {
+          ...(dto.username === undefined
+            ? {}
+            : { username: dto.username.trim().toLowerCase() }),
           ...(dto.email === undefined
             ? {}
             : { email: dto.email.trim().toLowerCase() }),
@@ -88,7 +94,9 @@ export class UsersService {
       });
     } catch (error) {
       if (this.isUniqueViolation(error))
-        throw new ConflictException('Cette adresse e-mail est déjà utilisée');
+        throw new ConflictException(
+          'Le username ou l’adresse e-mail est déjà utilisé',
+        );
       throw error;
     }
   }

@@ -6,13 +6,20 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { UserRole } from '../../generated/prisma/enums.js';
 
 export class CreateUserDto {
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_]{3,32}$/)
+  username!: string;
+
+  @IsOptional()
   @IsEmail()
-  email!: string;
+  email?: string | null;
 
   @IsString()
   @MinLength(12)
@@ -28,9 +35,14 @@ export class CreateUserDto {
 }
 
 export class UpdateUserDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsEmail()
   email?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_]{3,32}$/)
+  username?: string;
 
   @IsOptional()
   @IsString()
