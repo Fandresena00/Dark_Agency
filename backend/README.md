@@ -31,6 +31,23 @@
 $ pnpm install
 ```
 
+## Database
+
+Set `DATABASE_URL` in `.env` to a PostgreSQL connection string. For local development, start PostgreSQL and use a URL such as:
+
+```env
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/dark_agency?schema=public"
+```
+
+Generate the Prisma Client and create/apply a development migration:
+
+```bash
+$ pnpm db:generate
+$ pnpm db:migrate:dev --name init
+```
+
+Use `pnpm db:migrate:deploy` to apply committed migrations in production, and `pnpm db:studio` to inspect the database.
+
 ## Compile and run the project
 
 ```bash
