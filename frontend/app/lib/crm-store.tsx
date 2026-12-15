@@ -3,10 +3,12 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { getCurrentUser, signIn, signOut, type AuthUser } from "./auth";
 import { type Member, type State } from "./crm-types";
 
 export type {
@@ -142,6 +144,9 @@ const DEMO_STATE: State = {
 type Ctx = State & {
   me?: Member;
   userId?: string;
+  authLoading: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
   set: (fn: (s: State) => State) => void;
   hydrated: boolean;
   saving: boolean;
@@ -155,15 +160,47 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(DEMO_STATE);
   const stateRef = useRef(state);
   const [hydrated] = useState(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void getCurrentUser()
+      .then((user) => {
+        if (active) setAuthUser(user);
+      })
+      .catch(() => {
+        if (active) setAuthUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const login = async (username: string, password: string) => {
+    const user = await signIn(username, password);
+    setAuthUser(user);
+  };
+
+  const logout = async () => {
+    try {
+      await signOut();
+    } finally {
+      setAuthUser(null);
+    }
+  };
 
   const refresh = async () => setState({ ...stateRef.current });
 
   const set = (fn: (current: State) => State) => {
     try {
       const next = fn(stateRef.current);
-      stateRef.current = { ...next, userId: DEMO_ADMIN_ID };
+      stateRef.current = { ...next, userId: authUser?.id ?? DEMO_ADMIN_ID };
       setState(stateRef.current);
       setSaving(true);
       window.setTimeout(() => setSaving(false), 350);
@@ -176,16 +213,30 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const me = state.members.find(
-    (member) => member.id === DEMO_ADMIN_ID && member.active && !member.removed,
-  );
+  const me: Member | undefined = authUser
+    ? {
+        id: authUser.id,
+        name: authUser.name ?? authUser.email ?? "Utilisateur",
+        login: authUser.username,
+        role:
+          authUser.role === "SUPER_ADMIN" ||
+          authUser.role === "ADMIN" ||
+          authUser.role === "MANAGER"
+            ? "admin"
+            : "agent",
+        active: true,
+      }
+    : undefined;
 
   return (
     <C.Provider
       value={{
         ...state,
         me,
-        userId: DEMO_ADMIN_ID,
+        userId: me?.id,
+        authLoading,
+        login,
+        logout,
         set,
         hydrated,
         saving,

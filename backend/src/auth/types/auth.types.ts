@@ -3,7 +3,8 @@ import type { UserRole } from '../../generated/prisma/enums.js';
 
 export interface AuthenticatedUser {
   id: string;
-  email: string;
+  username: string;
+  email: string | null;
   name: string | null;
   role: UserRole;
   sessionId: string;

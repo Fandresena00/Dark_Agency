@@ -16,13 +16,18 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { me, conversations, saving, error, refresh } = useCrm();
+  const { me, conversations, saving, error, refresh, authLoading, logout } =
+    useCrm();
 
+  useEffect(() => {
+    if (!authLoading && !me) router.replace("/");
+  }, [authLoading, me, router]);
+  if (authLoading) return null;
   if (!me) return null;
   const queue = conversations.filter(
     (c) => c.inQueue && c.assignedTo === me.id,
@@ -89,7 +94,13 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => router.replace("/")}
+            onClick={async () => {
+              try {
+                await logout();
+              } finally {
+                router.replace("/");
+              }
+            }}
           >
             <LogOut className="mr-2 h-4 w-4" />
             Déconnexion

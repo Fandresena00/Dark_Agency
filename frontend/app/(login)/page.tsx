@@ -2,20 +2,36 @@
 
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
+import { useCrm } from "@/lib/crm-store";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@demo.local");
-  const [password, setPassword] = useState("demo");
+  const { login, me, authLoading } = useCrm();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!authLoading && me) router.replace("/app/discussions");
+  }, [authLoading, me, router]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
-    router.replace("/app/discussions");
-    setBusy(false);
+    setError("");
+    try {
+      await login(username, password);
+      router.replace("/app/discussions");
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Connexion impossible.",
+      );
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -33,16 +49,16 @@ export default function LoginPage() {
           </h1>
           <p className="text-sm text-muted-foreground">Connexion</p>
         </div>
-        <label className="mb-1 block text-sm" htmlFor="email">
-          Email
+        <label className="mb-1 block text-sm" htmlFor="username">
+          Nom d’utilisateur
         </label>
         <input
-          id="email"
-          type="email"
+          id="username"
+          type="text"
           required
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
+          autoComplete="username"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
           className="mb-4 w-full rounded-lg border bg-background px-3 py-2"
         />
         <label className="mb-1 block text-sm" htmlFor="password">
@@ -52,10 +68,16 @@ export default function LoginPage() {
           id="password"
           type="password"
           required
+          autoComplete="current-password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className="mb-4 w-full rounded-lg border bg-background px-3 py-2"
         />
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <Button disabled={busy} className="h-auto w-full py-2.5 font-semibold">
           {busy ? "En cours…" : "Se connecter"}
         </Button>
