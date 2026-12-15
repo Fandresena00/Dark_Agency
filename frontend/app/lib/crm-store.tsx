@@ -8,7 +8,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { getCurrentUser, signIn, signOut, type AuthUser } from "./auth";
+import {
+  getCurrentUser,
+  signIn,
+  signOut,
+  type AccountRole,
+  type AuthUser,
+} from "./auth";
 import { type Member, type State } from "./crm-types";
 
 export type {
@@ -143,6 +149,7 @@ const DEMO_STATE: State = {
 
 type Ctx = State & {
   me?: Member;
+  authRole?: AccountRole;
   userId?: string;
   authLoading: boolean;
   login: (username: string, password: string) => Promise<void>;
@@ -233,6 +240,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       value={{
         ...state,
         me,
+        authRole: authUser?.role,
         userId: me?.id,
         authLoading,
         login,

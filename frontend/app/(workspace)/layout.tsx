@@ -6,10 +6,12 @@ import { useCrm } from "@/lib/crm-store";
 import {
   BarChart3,
   BookText,
+  CalendarDays,
   Images,
   Inbox,
   ListTodo,
   LogOut,
+  ShieldCheck,
   Trophy,
   Users,
   Wallet,
@@ -21,8 +23,16 @@ import { useEffect, type ReactNode } from "react";
 export default function AppLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { me, conversations, saving, error, refresh, authLoading, logout } =
-    useCrm();
+  const {
+    me,
+    authRole,
+    conversations,
+    saving,
+    error,
+    refresh,
+    authLoading,
+    logout,
+  } = useCrm();
 
   useEffect(() => {
     if (!authLoading && !me) router.replace("/");
@@ -40,10 +50,22 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     { href: "/app/stats", label: "Statistiques", icon: BarChart3 },
     { href: "/app/classement", label: "Classement", icon: Trophy },
     { href: "/app/portefeuille", label: "Portefeuille", icon: Wallet },
-    ...(me.role === "admin"
+    ...(authRole === "ADMIN" || authRole === "SUPER_ADMIN"
       ? [
           { href: "/app/compta", label: "Comptabilité", icon: Wallet },
           { href: "/app/equipe", label: "Équipe", icon: Users },
+          { href: "/app/admin", label: "Administration", icon: ShieldCheck },
+        ]
+      : []),
+    ...(authRole === "ADMIN" ||
+    authRole === "SUPER_ADMIN" ||
+    authRole === "MANAGER"
+      ? [
+          {
+            href: "/app/emploi-du-temps",
+            label: "Emploi du temps",
+            icon: CalendarDays,
+          },
         ]
       : []),
   ];
@@ -87,7 +109,13 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{me.name}</p>
               <p className="text-xs text-muted-foreground">
-                {me.role === "admin" ? "Administrateur" : "Agent"}
+                {authRole === "SUPER_ADMIN"
+                  ? "Super administrateur"
+                  : authRole === "ADMIN"
+                    ? "Administrateur"
+                    : authRole === "MANAGER"
+                      ? "Manager"
+                      : "Agent"}
               </p>
             </div>
           </div>

@@ -5,10 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { UserRole } from '../generated/prisma/enums.js';
-import { PrismaService } from '../prisma/prisma.service.js';
 import { PasswordService } from '../auth/services/password.service.js';
 import { hashToken } from '../auth/utils/token.utils.js';
+import { UserRole } from '../generated/prisma/enums.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateUserDto, UpdateUserDto } from './dto/users.dto.js';
 
 @Injectable()
@@ -210,6 +210,7 @@ export class UsersService {
   private publicFields() {
     return {
       id: true,
+      username: true,
       email: true,
       name: true,
       role: true,

@@ -7,6 +7,19 @@ export type AuthUser = {
   forcePasswordChange: boolean;
 };
 
+export type AccountRole = AuthUser["role"];
+
+export type ManagedUser = {
+  id: string;
+  username: string;
+  email: string | null;
+  name: string | null;
+  role: AccountRole;
+  isActive: boolean;
+  forcePasswordChange: boolean;
+  createdAt: string;
+};
+
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"
 ).replace(/\/$/, "");
@@ -62,4 +75,45 @@ export async function getCurrentUser() {
 
 export async function signOut() {
   await request<{ success: boolean }>("/auth/logout", { method: "POST" });
+}
+
+export function getUsers() {
+  return request<ManagedUser[]>("/users?page=1&limit=100");
+}
+
+export function createUser(input: {
+  username: string;
+  email?: string;
+  name?: string;
+  password: string;
+  role: Exclude<AccountRole, "SUPER_ADMIN">;
+}) {
+  return request<ManagedUser>("/users", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateUser(
+  id: string,
+  input: Partial<Pick<ManagedUser, "username" | "email" | "name" | "role">>,
+) {
+  return request<ManagedUser>(`/users/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateUserStatus(id: string, isActive: boolean) {
+  return request<ManagedUser>(`/users/${id}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ isActive }),
+  });
+}
+
+export function resetUserPassword(id: string) {
+  return request<{ temporaryPassword: string; expiresAt: string }>(
+    `/users/${id}/reset-password`,
+    { method: "POST" },
+  );
 }
