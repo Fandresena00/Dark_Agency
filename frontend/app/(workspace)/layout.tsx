@@ -11,6 +11,7 @@ import {
   Inbox,
   ListTodo,
   LogOut,
+  Share2,
   ShieldCheck,
   Trophy,
   Users,
@@ -55,6 +56,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           { href: "/app/compta", label: "Comptabilité", icon: Wallet },
           { href: "/app/equipe", label: "Équipe", icon: Users },
           { href: "/app/admin", label: "Administration", icon: ShieldCheck },
+          {
+            href: "/app/reseaux-sociaux",
+            label: "Réseaux sociaux",
+            icon: Share2,
+          },
         ]
       : []),
     ...(authRole === "ADMIN" ||
