@@ -1,16 +1,17 @@
 "use client";
 
+import { PageHead } from "@/components/PageHead";
+import { Button } from "@/components/ui/button";
 import {
   Avatar,
-  eur,
-  formatAt,
   MAX_QUEUE,
   MessageThread,
   QueueMeter,
   StatusBadges,
-} from "@/components/crm-parts";
-import { PageHead } from "@/components/PageHead";
-import { Button } from "@/components/ui/button";
+  eur,
+  formatAt,
+  previewText,
+} from "@/lib/crm-parts";
 import { useCrm } from "@/lib/crm-store";
 import { cn } from "@/lib/utils";
 import {
@@ -188,7 +189,7 @@ export default function DiscussionsClient() {
                             : "text-muted-foreground",
                         )}
                       >
-                        {last?.text}
+                        {previewText(last)}
                       </p>
                       {c.inQueue && (
                         <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">

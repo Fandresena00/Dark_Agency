@@ -1,19 +1,35 @@
 "use client";
 
+import { MediaAssetView } from "@/components/MediaAssetView";
 import {
   Avatar,
-  eur,
-  formatAt,
   MAX_QUEUE,
   MessageThread,
   QueueMeter,
   StatusBadges,
-} from "@/components/crm-parts";
-import { uid, useCrm } from "@/lib/crm-store";
-import { purchasedMediaIds, purchaseHistory } from "@/lib/media";
+  eur,
+  formatAt,
+  previewText,
+} from "@/lib/crm-parts";
+import {
+  PACKS,
+  uid,
+  useCrm,
+  type MediaAsset,
+  type Message,
+} from "@/lib/crm-store";
+import {
+  buildPaymentLink,
+  mediaForModel,
+  purchaseHistory,
+  purchasedMediaIds,
+  sentMediaIds,
+  unlockPurchasedMedia,
+} from "@/lib/media";
 import { scriptsForViewer } from "@/lib/scripts";
 import { cn } from "@/lib/utils";
 import {
+  Images,
   ListTodo,
   Plus,
   SendHorizontal,
@@ -24,6 +40,8 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+const QUICK_PRICES = PACKS.filter((p) => p.price <= 60);
+
 export default function FilePage() {
   const { conversations, models, media, scripts, me, set } = useCrm();
   const queue = useMemo(
@@ -32,6 +50,10 @@ export default function FilePage() {
   );
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState("");
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [picked, setPicked] = useState<MediaAsset>();
+  const [paid, setPaid] = useState(true);
+  const [price, setPrice] = useState("25");
   const endRef = useRef<HTMLDivElement>(null);
 
   const current = queue.find((c) => c.id === selected) ?? queue[0];
@@ -41,9 +63,15 @@ export default function FilePage() {
   const paidMedia = current
     ? media.filter((a) => purchasedMediaIds(current.messages).has(a.id))
     : [];
+  const modelMedia = current ? mediaForModel(media, current.modelId) : [];
+  const alreadySent = current
+    ? sentMediaIds(current.messages)
+    : new Set<string>();
   const emptySlots = Math.max(0, MAX_QUEUE - queue.length);
+  const priceValue = Number(price.replace(",", "."));
+  const priceOk =
+    Number.isFinite(priceValue) && priceValue > 0 && priceValue <= 1000;
 
-  // Ouvrir une conversation = la marquer comme lue.
   useEffect(() => {
     if (!current || current.unread === 0) return;
     const id = current.id;
@@ -59,25 +87,98 @@ export default function FilePage() {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [current?.id, current?.messages.length]);
 
-  const send = () => {
-    const text = draft.trim();
-    if (!current || !text) return;
-    const id = current.id;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTrayOpen(false);
+    setPicked(undefined);
+  }, [current?.id]);
+
+  const appendMessage = (conversationId: string, message: Message) =>
     set((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              messages: [
-                ...c.messages,
-                { id: uid(), from: "agent", text, at: Date.now() },
-              ],
-            }
+        c.id === conversationId
+          ? { ...c, messages: [...c.messages, message] }
           : c,
       ),
     }));
+
+  const send = () => {
+    const text = draft.trim();
+    if (!current || !text) return;
+    appendMessage(current.id, {
+      id: uid(),
+      from: "agent",
+      text,
+      at: Date.now(),
+    });
     setDraft("");
+  };
+
+  /** Gratuit : média envoyé tel quel. Payant : seul le lien de paiement est envoyé. */
+  const sendMedia = () => {
+    if (!current || !picked) return;
+    if (paid) {
+      if (!priceOk) return;
+      const link = buildPaymentLink(picked.id);
+      appendMessage(current.id, {
+        id: uid(),
+        from: "agent",
+        text: link,
+        at: Date.now(),
+        mediaId: picked.id,
+        price: priceValue,
+        unlocked: false,
+        link,
+      });
+    } else {
+      appendMessage(current.id, {
+        id: uid(),
+        from: "agent",
+        text: draft.trim(),
+        at: Date.now(),
+        mediaId: picked.id,
+      });
+      setDraft("");
+    }
+    setPicked(undefined);
+    setTrayOpen(false);
+  };
+
+  /** Démo : la vraie confirmation viendra de la plateforme de paiement. */
+  const simulatePayment = (messageId: string) => {
+    if (!current) return;
+    const conversationId = current.id;
+    set((s) => {
+      const conv = s.conversations.find((c) => c.id === conversationId);
+      const msg = conv?.messages.find((m) => m.id === messageId);
+      if (!conv || !msg || !msg.price || msg.unlocked) return s;
+      const label = s.media.find((a) => a.id === msg.mediaId)?.name ?? "Média";
+      return {
+        ...s,
+        conversations: s.conversations.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                payer: true,
+                spent: c.spent + msg.price!,
+                messages: unlockPurchasedMedia(c.messages, messageId),
+              }
+            : c,
+        ),
+        sales: [
+          ...s.sales,
+          {
+            id: uid(),
+            at: Date.now(),
+            amount: msg.price,
+            label,
+            agentId: conv.assignedTo ?? me?.id ?? "",
+            fan: conv.fan,
+          },
+        ],
+      };
+    });
   };
 
   const remove = (id: string) => {
@@ -149,7 +250,7 @@ export default function FilePage() {
                     </div>
                     <div className="mt-0.5 flex items-center gap-2">
                       <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                        {last?.text ?? "Aucun message"}
+                        {previewText(last) || "Aucun message"}
                       </p>
                       {c.unread > 0 && (
                         <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
@@ -204,11 +305,139 @@ export default function FilePage() {
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto px-8 py-6">
-              <MessageThread messages={current.messages} media={media} />
+              <MessageThread
+                messages={current.messages}
+                media={media}
+                onSimulatePay={simulatePayment}
+              />
               <div ref={endRef} />
             </div>
 
             <div className="shrink-0 border-t p-4">
+              {/* ---- Plateau média ---- */}
+              {trayOpen && (
+                <div className="mb-3 animate-in fade-in slide-in-from-bottom-1 rounded-xl border bg-card/60 p-3 duration-200">
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="text-xs font-semibold">
+                      Médias de {model?.name ?? "ce modèle"}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        · {modelMedia.length}
+                      </span>
+                    </p>
+                    <Link
+                      href="/app/medias"
+                      className="text-xs text-primary hover:underline"
+                    >
+                      Bibliothèque
+                    </Link>
+                  </div>
+                  {modelMedia.length ? (
+                    <div className="flex gap-2 overflow-x-auto pb-1">
+                      {modelMedia.map((a) => (
+                        <button
+                          key={a.id}
+                          onClick={() => setPicked(a)}
+                          className={cn(
+                            "relative shrink-0 overflow-hidden rounded-lg ring-2 transition-all",
+                            picked?.id === a.id
+                              ? "ring-primary"
+                              : "ring-transparent hover:ring-white/20",
+                          )}
+                          title={a.name}
+                        >
+                          <MediaAssetView
+                            asset={a}
+                            controls={false}
+                            className="h-20 w-28 min-h-0"
+                          />
+                          <span className="absolute bottom-1 left-1 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
+                            {a.kind === "video" ? "Vidéo" : "Photo"}
+                          </span>
+                          {alreadySent.has(a.id) && (
+                            <span className="absolute top-1 right-1 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
+                              Envoyé
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-3 text-sm text-muted-foreground">
+                      Aucun média pour ce modèle. Ajoute-en depuis la
+                      bibliothèque.
+                    </p>
+                  )}
+
+                  {picked && (
+                    <div className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3">
+                      <p className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {picked.name}
+                      </p>
+                      <div className="flex rounded-lg bg-secondary p-0.5 text-xs">
+                        {[
+                          { v: false, label: "Gratuit" },
+                          { v: true, label: "Payant" },
+                        ].map((o) => (
+                          <button
+                            key={o.label}
+                            onClick={() => setPaid(o.v)}
+                            className={cn(
+                              "rounded-md px-3 py-1.5 transition-colors",
+                              paid === o.v
+                                ? "bg-primary text-primary-foreground"
+                                : "text-muted-foreground",
+                            )}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                      {paid && (
+                        <div className="flex items-center gap-1.5">
+                          {QUICK_PRICES.map((p) => (
+                            <button
+                              key={p.price}
+                              onClick={() => setPrice(String(p.price))}
+                              title={p.label}
+                              className={cn(
+                                "rounded-md px-2 py-1 text-xs tabular-nums transition-colors",
+                                priceValue === p.price
+                                  ? "bg-accent text-foreground"
+                                  : "bg-secondary text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {p.price}€
+                            </button>
+                          ))}
+                          <input
+                            value={price}
+                            onChange={(e) => setPrice(e.target.value)}
+                            inputMode="decimal"
+                            aria-label="Prix en euros"
+                            className="h-8 w-16 rounded-md border bg-card px-2 text-right text-sm tabular-nums outline-none focus:border-primary/60"
+                          />
+                          <span className="text-sm text-muted-foreground">
+                            €
+                          </span>
+                        </div>
+                      )}
+                      <button
+                        onClick={sendMedia}
+                        disabled={paid && !priceOk}
+                        className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity disabled:opacity-30"
+                      >
+                        {paid ? "Envoyer le lien" : "Envoyer"}
+                      </button>
+                      <p className="basis-full text-[11px] text-muted-foreground">
+                        {paid
+                          ? "Le fan reçoit uniquement un lien avec aperçu flouté, qui mène à la plateforme de paiement."
+                          : "Le média est envoyé tel quel, sans paiement."}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {myScripts.length > 0 && (
                 <div className="mb-3 flex gap-2 overflow-x-auto pb-0.5">
                   {myScripts.map((s) => (
@@ -223,6 +452,19 @@ export default function FilePage() {
                 </div>
               )}
               <div className="flex items-end gap-2 rounded-xl border bg-card p-2 transition-colors focus-within:border-primary/60">
+                <button
+                  onClick={() => setTrayOpen((v) => !v)}
+                  aria-label="Envoyer un média"
+                  aria-pressed={trayOpen}
+                  className={cn(
+                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors",
+                    trayOpen
+                      ? "bg-accent text-primary"
+                      : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
+                  )}
+                >
+                  <Images className="h-4 w-4" />
+                </button>
                 <textarea
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -309,7 +551,9 @@ export default function FilePage() {
                   className="flex items-center justify-between gap-3 rounded-lg bg-secondary/60 px-3 py-2 text-sm"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate">{p.text}</span>
+                    <span className="block truncate">
+                      {media.find((a) => a.id === p.mediaId)?.name ?? p.text}
+                    </span>
                     <span className="text-[11px] text-muted-foreground">
                       {formatAt(p.at)}
                     </span>
@@ -355,7 +599,14 @@ export default function FilePage() {
                     disabled={!current}
                     className="w-full rounded-lg bg-secondary/60 px-3 py-2 text-left text-sm transition-colors hover:bg-accent/60 disabled:opacity-40"
                   >
-                    <span className="block font-medium">{s.title}</span>
+                    <span className="flex items-center justify-between gap-2 font-medium">
+                      {s.title}
+                      {s.scope === "personal" && (
+                        <span className="text-[10px] font-normal text-violet-300">
+                          Perso
+                        </span>
+                      )}
+                    </span>
                     <span className="line-clamp-1 text-xs text-muted-foreground">
                       {s.text}
                     </span>

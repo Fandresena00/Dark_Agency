@@ -16,6 +16,7 @@ import {
   type AuthUser,
 } from "./auth";
 import { type Member, type State } from "./crm-types";
+import { DEMO_ADMIN_ID, adoptDemoOwner, buildDemoState } from "./demo-data";
 
 export type {
   Conversation,
@@ -40,113 +41,6 @@ export const PACKS = [
   { price: 250, label: "Call privé" },
 ];
 
-const DEMO_ADMIN_ID = "demo-admin";
-
-const DEMO_STATE: State = {
-  members: [
-    {
-      id: DEMO_ADMIN_ID,
-      name: "Administrateur Démo",
-      login: "admin@demo.local",
-      role: "admin",
-      active: true,
-    },
-    {
-      id: "demo-agent-1",
-      name: "Lina",
-      login: "lina@demo.local",
-      role: "agent",
-      active: true,
-    },
-    {
-      id: "demo-agent-2",
-      name: "Max",
-      login: "max@demo.local",
-      role: "agent",
-      active: true,
-    },
-  ],
-  pendingMembers: [],
-  models: [
-    {
-      id: "model-1",
-      name: "Chloé",
-      description: "Modèle démo",
-      languages: "FR / EN",
-      availability: "Disponible",
-    },
-    {
-      id: "model-2",
-      name: "Maya",
-      description: "Modèle démo",
-      languages: "FR",
-      availability: "Disponible",
-    },
-  ],
-  media: [],
-  conversations: [
-    {
-      id: "conv-1",
-      fan: "Alex",
-      unread: 2,
-      payer: true,
-      isNew: true,
-      inQueue: true,
-      assignedTo: DEMO_ADMIN_ID,
-      modelId: "model-1",
-      spent: 85,
-      messages: [
-        {
-          id: "msg-1",
-          from: "fan",
-          text: "Bonjour, j'aimerais voir plus de contenu.",
-          at: Date.now(),
-        },
-      ],
-    },
-    {
-      id: "conv-2",
-      fan: "Sophie",
-      unread: 0,
-      payer: false,
-      isNew: false,
-      inQueue: false,
-      modelId: "model-2",
-      spent: 20,
-      messages: [
-        { id: "msg-2", from: "agent", text: "Bienvenue !", at: Date.now() },
-      ],
-    },
-  ],
-  scripts: [
-    {
-      id: "script-1",
-      title: "Accueil",
-      text: "Bonjour ! Merci pour ton message.",
-      ownerId: DEMO_ADMIN_ID,
-    },
-  ],
-  sales: [
-    {
-      id: "sale-1",
-      at: Date.now() - 86400000,
-      amount: 120,
-      label: "Pack chaud",
-      agentId: DEMO_ADMIN_ID,
-      fan: "Alex",
-    },
-    {
-      id: "sale-2",
-      at: Date.now() - 172800000,
-      amount: 60,
-      label: "Custom 10min",
-      agentId: "demo-agent-1",
-      fan: "Julie",
-    },
-  ],
-  activeModelId: "model-1",
-};
-
 type Ctx = State & {
   me?: Member;
   authRole?: AccountRole;
@@ -164,7 +58,7 @@ type Ctx = State & {
 const C = createContext<Ctx | null>(null);
 
 export function CrmProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<State>(DEMO_STATE);
+  const [state, setState] = useState<State>(buildDemoState);
   const stateRef = useRef(state);
   const [hydrated] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -188,6 +82,15 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+
+  // Données de démo : rattache la file et les scripts de l'admin fictif
+  // à l'utilisateur réellement connecté.
+  useEffect(() => {
+    if (!authUser) return;
+    const next = adoptDemoOwner(stateRef.current, authUser.id);
+    stateRef.current = next;
+    setState(next);
+  }, [authUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const login = async (username: string, password: string) => {
     const user = await signIn(username, password);

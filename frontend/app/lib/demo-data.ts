@@ -11,18 +11,20 @@ import type {
 export const DEMO_ADMIN_ID = "demo-admin";
 const LINA = "demo-agent-1";
 const MAX = "demo-agent-2";
+const SARAH = "demo-agent-3";
+const YANIS = "demo-agent-4";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+const LINK = (id: string) => `https://pay.dark-agency.app/m/${id}`;
 
-/** Construit un message ; `ago` = âge en millisecondes. */
 function msg(
   id: string,
   from: Message["from"],
   text: string,
   ago: number,
-  extra: Partial<Pick<Message, "price" | "mediaId" | "unlocked">> = {},
+  extra: Partial<Pick<Message, "price" | "mediaId" | "unlocked" | "link">> = {},
 ): Message {
   return { id, from, text, at: Date.now() - ago, ...extra };
 }
@@ -58,61 +60,36 @@ const models: ModelProfile[] = [
   },
 ];
 
+const asset = (
+  id: string,
+  modelId: string,
+  name: string,
+  kind: MediaAsset["kind"],
+  size: number,
+  daysAgo: number,
+): MediaAsset => ({
+  id,
+  modelId,
+  name,
+  kind,
+  mimeType: kind === "video" ? "video/mp4" : "image/jpeg",
+  size,
+  createdAt: Date.now() - daysAgo * DAY,
+});
+
 const media: MediaAsset[] = [
-  {
-    id: "md-1",
-    modelId: "model-1",
-    name: "Nuit d'été — 12 photos",
-    kind: "image",
-    mimeType: "image/jpeg",
-    size: 8_400_000,
-    createdAt: Date.now() - 30 * DAY,
-  },
-  {
-    id: "md-2",
-    modelId: "model-1",
-    name: "Exclusive #14",
-    kind: "video",
-    mimeType: "video/mp4",
-    size: 64_000_000,
-    createdAt: Date.now() - 20 * DAY,
-  },
-  {
-    id: "md-3",
-    modelId: "model-1",
-    name: "Teasing plage",
-    kind: "image",
-    mimeType: "image/jpeg",
-    size: 2_100_000,
-    createdAt: Date.now() - 9 * DAY,
-  },
-  {
-    id: "md-4",
-    modelId: "model-2",
-    name: "Séance sport — 6 photos",
-    kind: "image",
-    mimeType: "image/jpeg",
-    size: 5_200_000,
-    createdAt: Date.now() - 14 * DAY,
-  },
-  {
-    id: "md-5",
-    modelId: "model-2",
-    name: "Vlog week-end",
-    kind: "video",
-    mimeType: "video/mp4",
-    size: 48_000_000,
-    createdAt: Date.now() - 6 * DAY,
-  },
-  {
-    id: "md-6",
-    modelId: "model-3",
-    name: "Pack Mystère — 8 photos",
-    kind: "image",
-    mimeType: "image/jpeg",
-    size: 6_800_000,
-    createdAt: Date.now() - 25 * DAY,
-  },
+  asset("md-1", "model-1", "Nuit d'été — 12 photos", "image", 8_400_000, 30),
+  asset("md-2", "model-1", "Exclusive #14", "video", 64_000_000, 20),
+  asset("md-3", "model-1", "Teasing plage", "image", 2_100_000, 9),
+  asset("md-4", "model-1", "Coulisses shooting", "video", 38_000_000, 4),
+  asset("md-5", "model-1", "Portrait studio", "image", 3_300_000, 2),
+  asset("md-6", "model-2", "Séance sport — 6 photos", "image", 5_200_000, 14),
+  asset("md-7", "model-2", "Vlog week-end", "video", 48_000_000, 6),
+  asset("md-8", "model-2", "Running au lever du jour", "video", 55_000_000, 3),
+  asset("md-9", "model-2", "Teasing yoga", "image", 1_900_000, 1),
+  asset("md-10", "model-3", "Pack Mystère — 8 photos", "image", 6_800_000, 25),
+  asset("md-11", "model-3", "Ombres & lumière", "video", 71_000_000, 11),
+  asset("md-12", "model-3", "Masque noir", "image", 2_700_000, 5),
 ];
 
 const conversations: Conversation[] = [
@@ -142,18 +119,24 @@ const conversations: Conversation[] = [
       msg(
         "3",
         "agent",
-        "Je te montre un petit extrait de la suite ?",
-        2 * HOUR + 12 * MIN,
-        { price: 60, mediaId: "md-1", unlocked: true },
+        "Un petit aperçu rien que pour toi 😉",
+        2 * HOUR + 15 * MIN,
+        { mediaId: "md-3" },
       ),
-      msg("4", "fan", "Tu en prépares d'autres pour cette semaine ?", 24 * MIN),
+      msg("4", "agent", LINK("nuit-ete-a1"), 2 * HOUR + 12 * MIN, {
+        price: 60,
+        mediaId: "md-1",
+        unlocked: true,
+        link: LINK("nuit-ete-a1"),
+      }),
+      msg("5", "fan", "Tu en prépares d'autres pour cette semaine ?", 24 * MIN),
       msg(
-        "5",
+        "6",
         "fan",
         "Je suis prêt à en prendre plusieurs si c'est le cas 😄",
         22 * MIN,
       ),
-      msg("6", "fan", "Dis-moi quand c'est dispo !", 20 * MIN),
+      msg("7", "fan", "Dis-moi quand c'est dispo !", 20 * MIN),
     ],
   },
   {
@@ -189,15 +172,20 @@ const conversations: Conversation[] = [
         5 * HOUR,
       ),
       msg("2", "fan", "Oui, magnifique comme toujours.", 4 * HOUR + 10 * MIN),
+      msg("3", "agent", LINK("mystere-b2"), 4 * HOUR, {
+        price: 82,
+        mediaId: "md-10",
+        unlocked: true,
+        link: LINK("mystere-b2"),
+      }),
+      msg("4", "agent", LINK("ombres-c3"), 3 * HOUR + 50 * MIN, {
+        price: 45,
+        mediaId: "md-11",
+        unlocked: false,
+        link: LINK("ombres-c3"),
+      }),
       msg(
-        "3",
-        "agent",
-        "Un pack rien que pour toi, je ne le propose pas à tout le monde 😉",
-        4 * HOUR,
-        { price: 82, mediaId: "md-6", unlocked: true },
-      ),
-      msg(
-        "4",
+        "5",
         "fan",
         "Je repasse ce soir pour discuter 😉",
         3 * HOUR + 40 * MIN,
@@ -214,10 +202,11 @@ const conversations: Conversation[] = [
     modelId: "model-1",
     spent: 215,
     messages: [
-      msg("1", "agent", "Ta vidéo personnalisée est prête 🎬", 6 * DAY, {
+      msg("1", "agent", LINK("exclu-14"), 6 * DAY, {
         price: 120,
         mediaId: "md-2",
         unlocked: true,
+        link: LINK("exclu-14"),
       }),
       msg("2", "fan", "Hello ! Tu te souviens de moi ?", 3 * HOUR + 30 * MIN),
       msg(
@@ -256,13 +245,12 @@ const conversations: Conversation[] = [
     modelId: "model-3",
     spent: 56,
     messages: [
-      msg(
-        "1",
-        "agent",
-        "Voici ton pack, j'espère qu'il va te plaire 🥰",
-        27 * HOUR,
-        { price: 56, mediaId: "md-6", unlocked: true },
-      ),
+      msg("1", "agent", LINK("mystere-d4"), 27 * HOUR, {
+        price: 56,
+        mediaId: "md-10",
+        unlocked: true,
+        link: LINK("mystere-d4"),
+      }),
       msg("2", "fan", "Merci pour le pack, il est superbe !", 26 * HOUR),
       msg(
         "3",
@@ -312,64 +300,124 @@ const conversations: Conversation[] = [
 const scripts: Script[] = [
   {
     id: "script-1",
+    scope: "global",
+    ownerId: DEMO_ADMIN_ID,
     title: "Accroche chaleureuse",
     text: "Coucou ! Ravie de te lire 💙 Dis-moi, comment s'est passée ta journée ?",
-    ownerId: DEMO_ADMIN_ID,
   },
   {
     id: "script-2",
+    scope: "global",
+    ownerId: DEMO_ADMIN_ID,
     title: "Relance douce",
     text: "Tu es resté bien silencieux… tout va bien de ton côté ? J'ai une petite surprise pour toi.",
-    ownerId: DEMO_ADMIN_ID,
   },
   {
     id: "script-3",
+    scope: "global",
+    ownerId: DEMO_ADMIN_ID,
     title: "Proposition de pack",
     text: "J'ai préparé un pack rien que pour toi, je ne le propose pas à tout le monde. Je te l'envoie ?",
-    ownerId: DEMO_ADMIN_ID,
   },
   {
     id: "script-4",
+    scope: "global",
+    ownerId: DEMO_ADMIN_ID,
     title: "Remerciement achat",
     text: "Merci infiniment, tu es adorable 🥰 J'espère que ça va te plaire !",
+  },
+  {
+    id: "script-5",
+    scope: "global",
     ownerId: DEMO_ADMIN_ID,
+    title: "Clôture de conversation",
+    text: "Je dois te laisser, mais je pense à toi. Reviens vite me raconter la suite 💙",
+  },
+  {
+    id: "script-6",
+    scope: "personal",
+    ownerId: DEMO_ADMIN_ID,
+    title: "Mon intro nouveaux fans",
+    text: "Bienvenue ! Je suis là pour te faire passer un bon moment. Qu'est-ce qui t'a donné envie de m'écrire ?",
+  },
+  {
+    id: "script-7",
+    scope: "personal",
+    ownerId: LINA,
+    title: "Lina — relance 24h",
+    text: "Hey, tu m'as manqué hier 🙈 Tu reviens me voir ?",
   },
 ];
 
-const sales: Sale[] = [
-  {
-    id: "sale-1",
-    at: Date.now() - 2 * HOUR,
-    amount: 60,
-    label: "Pack chaud",
-    agentId: DEMO_ADMIN_ID,
-    fan: "Thomas Berger",
-  },
-  {
-    id: "sale-2",
-    at: Date.now() - 4 * HOUR,
-    amount: 82,
-    label: "Bundle",
-    agentId: DEMO_ADMIN_ID,
-    fan: "Julien Marchand",
-  },
-  {
-    id: "sale-3",
-    at: Date.now() - 26 * HOUR,
-    amount: 56,
-    label: "Bundle",
-    agentId: LINA,
-    fan: "Nicolas Perrin",
-  },
-  {
-    id: "sale-4",
-    at: Date.now() - 6 * DAY,
-    amount: 120,
-    label: "Custom 10min",
-    agentId: MAX,
-    fan: "Antoine Lefèvre",
-  },
-];
+/** ~1 an de ventes, générées avec une graine fixe : mêmes courbes à chaque rechargement. */
+function genSales(): Sale[] {
+  let seed = 20261216;
+  const rnd = () =>
+    (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  const pick = <T>(items: readonly { v: T; w: number }[]) => {
+    let r = rnd() * items.reduce((s, i) => s + i.w, 0);
+    for (const i of items) if ((r -= i.w) <= 0) return i.v;
+    return items[0]!.v;
+  };
+  const agents = [
+    { v: LINA, w: 1.3 },
+    { v: MAX, w: 1 },
+    { v: SARAH, w: 0.8 },
+    { v: YANIS, w: 0.55 },
+  ];
+  const packs: { v: readonly [number, string]; w: number }[] = [
+    { v: [5, "Photo"], w: 30 },
+    { v: [8, "Teasing"], w: 20 },
+    { v: [20, "Vidéo 3min"], w: 15 },
+    { v: [25, "Pack chaud"], w: 12 },
+    { v: [40, "Bundle"], w: 9 },
+    { v: [60, "Custom 10min"], w: 7 },
+    { v: [120, "VIP mois"], w: 5 },
+    { v: [250, "Call privé"], w: 2 },
+  ];
+  const fans = [
+    "Thomas",
+    "Karim",
+    "Julien",
+    "Antoine",
+    "Samir",
+    "Nicolas",
+    "Hugo",
+    "Mathieu",
+    "Léo",
+    "Eliott",
+    "Paul",
+    "Adam",
+  ];
+  const now = Date.now();
+  const startToday = new Date(new Date(now).setHours(0, 0, 0, 0)).getTime();
+  const out: Sale[] = [];
+  let n = 0;
+  for (let day = 0; day < 365; day++) {
+    const count =
+      day < 7
+        ? 7 + Math.floor(rnd() * 6)
+        : day < 60
+          ? 4 + Math.floor(rnd() * 5)
+          : 2 + Math.floor(rnd() * 4);
+    for (let i = 0; i < count; i++) {
+      const at =
+        day === 0
+          ? startToday + rnd() * Math.max(MIN, now - startToday - MIN)
+          : startToday - day * DAY + rnd() * DAY;
+      const [amount, label] = pick(packs);
+      out.push({
+        id: `sale-${n++}`,
+        at: Math.floor(at),
+        amount,
+        label,
+        agentId: pick(agents),
+        fan: fans[Math.floor(rnd() * fans.length)]!,
+      });
+    }
+  }
+  return out;
+}
 
 export function buildDemoState(): State {
   return {
@@ -395,13 +443,27 @@ export function buildDemoState(): State {
         role: "agent",
         active: true,
       },
+      {
+        id: SARAH,
+        name: "Sarah",
+        login: "sarah@demo.local",
+        role: "agent",
+        active: true,
+      },
+      {
+        id: YANIS,
+        name: "Yanis",
+        login: "yanis@demo.local",
+        role: "agent",
+        active: true,
+      },
     ],
     pendingMembers: [],
     models,
     media,
     conversations,
     scripts,
-    sales,
+    sales: genSales(),
     activeModelId: "model-1",
   };
 }
