@@ -13,9 +13,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  createCreatorModel,
   disconnectTelegramAccount,
   getTelegramAccounts,
   startTelegramLogin,
+  updateTelegramAccountModel,
+  updateCreatorModel,
   verifyTelegramLogin,
   verifyTelegramTwoFactor,
   type TelegramAccount,
@@ -34,6 +37,7 @@ function accountLabel(account: TelegramAccount) {
 export default function ReseauxSociauxPage() {
   const { authRole, authLoading } = useCrm();
   const [accounts, setAccounts] = useState<TelegramAccount[]>([]);
+  const [modelSavingId, setModelSavingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -182,6 +186,41 @@ export default function ReseauxSociauxPage() {
     }
   }
 
+  async function saveModel(account: TelegramAccount, formData: FormData) {
+    const input = {
+      name: String(formData.get("name") ?? "").trim(),
+      description: String(formData.get("description") ?? "").trim(),
+      languages: String(formData.get("languages") ?? "").trim(),
+      availability: String(formData.get("availability") ?? "").trim(),
+      notes: String(formData.get("notes") ?? "").trim(),
+    };
+    if (!input.name) {
+      setError("Le nom du modèle est requis.");
+      return;
+    }
+    setError("");
+    setModelSavingId(account.id);
+    try {
+      const model = account.modelId
+        ? await updateCreatorModel(account.modelId, input)
+        : await createCreatorModel(input);
+      const updated = await updateTelegramAccountModel(account.id, model.id);
+      setAccounts((current) =>
+        current.map((currentAccount) =>
+          currentAccount.id === account.id
+            ? { ...currentAccount, modelId: updated.modelId, model: updated.model }
+            : currentAccount,
+        ),
+      );
+      setNotice("Le modèle de ce compte Telegram est enregistré.");
+      window.dispatchEvent(new Event("telegram-accounts-updated"));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Enregistrement impossible.");
+    } finally {
+      setModelSavingId(null);
+    }
+  }
+
   if (authLoading) return null;
   if (authRole !== "ADMIN" && authRole !== "SUPER_ADMIN")
     return (
@@ -250,16 +289,17 @@ export default function ReseauxSociauxPage() {
               </p>
             </div>
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-4 xl:grid-cols-2">
               {accounts.map((account) => (
                 <article
                   key={account.id}
-                  className="flex min-w-0 items-center gap-4 border p-4"
+                  className="min-w-0 border p-4"
                 >
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600">
-                    <Send className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-4">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600">
+                      <Send className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <h3 className="truncate font-semibold">
                         {accountLabel(account)}
@@ -278,8 +318,8 @@ export default function ReseauxSociauxPage() {
                         dateStyle: "medium",
                       }).format(new Date(account.createdAt))}
                     </p>
-                  </div>
-                  <Button
+                    </div>
+                    <Button
                     type="button"
                     size="sm"
                     variant="outline"
@@ -293,7 +333,45 @@ export default function ReseauxSociauxPage() {
                         <Unplug className="mr-2 h-4 w-4" /> Déconnecter
                       </>
                     )}
-                  </Button>
+                    </Button>
+                  </div>
+                  <form
+                    className="mt-4 grid gap-3 border-t pt-4"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void saveModel(account, new FormData(event.currentTarget));
+                    }}
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Modèle associé
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor={`model-name-${account.id}`}>Nom</Label>
+                        <Input id={`model-name-${account.id}`} name="name" required maxLength={80} defaultValue={account.model?.name ?? ""} placeholder="Nom du modèle" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor={`model-languages-${account.id}`}>Langues</Label>
+                        <Input id={`model-languages-${account.id}`} name="languages" maxLength={500} defaultValue={account.model?.languages ?? ""} placeholder="Français, anglais…" />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`model-description-${account.id}`}>Présentation</Label>
+                      <textarea id={`model-description-${account.id}`} name="description" maxLength={2000} defaultValue={account.model?.description ?? ""} className="min-h-20 w-full rounded-md border bg-background px-3 py-2 text-sm" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`model-availability-${account.id}`}>Disponibilités</Label>
+                      <Input id={`model-availability-${account.id}`} name="availability" maxLength={500} defaultValue={account.model?.availability ?? ""} placeholder="Ex. 9h–18h, du lundi au vendredi" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`model-notes-${account.id}`}>Notes internes</Label>
+                      <textarea id={`model-notes-${account.id}`} name="notes" maxLength={2000} defaultValue={account.model?.notes ?? ""} className="min-h-20 w-full rounded-md border bg-background px-3 py-2 text-sm" />
+                    </div>
+                    <Button type="submit" size="sm" className="justify-self-start" disabled={modelSavingId === account.id}>
+                      {modelSavingId === account.id ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+                      Enregistrer le modèle
+                    </Button>
+                  </form>
                 </article>
               ))}
             </div>

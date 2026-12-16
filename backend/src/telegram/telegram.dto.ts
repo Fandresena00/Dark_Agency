@@ -68,3 +68,8 @@ export class UpdateSocialMediaAccessDto {
   @IsUUID('4', { each: true })
   userIds!: string[];
 }
+
+export class UpdateSocialMediaModelDto {
+  @IsUUID('4')
+  modelId!: string;
+}

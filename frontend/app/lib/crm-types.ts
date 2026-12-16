@@ -48,6 +48,8 @@ export type Conversation = {
   modelId: string;
   spent: number;
   messages: Message[];
+  telegramAccountId?: string | undefined;
+  telegramPeerId?: string | undefined;
 };
 /** `global` : visible par toute l'équipe, créé par un manager/admin. `personal` : visible uniquement par son auteur. */
 export type Script = {

@@ -54,9 +54,44 @@ export type TelegramAccount = {
   displayName: string | null;
   phoneNumber: string;
   telegramUserId: string | null;
+  modelId: string | null;
+  model: CreatorModel | null;
   connected: boolean;
   createdAt: string;
   updatedAt: string;
+};
+
+export type CreatorModel = {
+  id: string;
+  name: string;
+  description: string | null;
+  languages?: string | null;
+  availability?: string | null;
+  notes?: string | null;
+};
+
+export type TelegramDialog = {
+  peerId: string;
+  title: string;
+  unreadCount: number;
+  isUser: boolean;
+  isGroup: boolean;
+  isChannel: boolean;
+  lastMessage: {
+    id: number;
+    text: string;
+    date: number;
+    outgoing: boolean;
+  } | null;
+};
+
+export type TelegramMessage = {
+  id: number;
+  text: string;
+  date: number;
+  outgoing: boolean;
+  senderId: string | null;
+  replyToMessageId: number | null;
 };
 
 type TelegramLoginResult = {
@@ -73,6 +108,56 @@ type TelegramLoginResult = {
 
 export function getTelegramAccounts() {
   return request<TelegramAccount[]>("/telegram/accounts");
+}
+
+export function getCreatorModels() {
+  return request<CreatorModel[]>("/models");
+}
+
+export type CreatorModelInput = {
+  name: string;
+  description?: string;
+  languages?: string;
+  availability?: string;
+  notes?: string;
+};
+
+export function createCreatorModel(input: CreatorModelInput) {
+  return request<CreatorModel>("/models", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateCreatorModel(id: string, input: CreatorModelInput) {
+  return request<CreatorModel>(`/models/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateTelegramAccountModel(id: string, modelId: string) {
+  return request<Pick<TelegramAccount, "id" | "modelId" | "model">>(
+    `/telegram/${id}/model`,
+    { method: "PATCH", body: JSON.stringify({ modelId }) },
+  );
+}
+
+export function getTelegramDialogs(id: string) {
+  return request<TelegramDialog[]>(`/telegram/${id}/dialogs`);
+}
+
+export function getTelegramMessages(id: string, peerId: string, limit = 100) {
+  return request<TelegramMessage[]>(
+    `/telegram/${id}/dialogs/${encodeURIComponent(peerId)}/messages?limit=${limit}`,
+  );
+}
+
+export function sendTelegramMessage(id: string, peerId: string, message: string) {
+  return request<Pick<TelegramMessage, "id" | "text" | "date" | "outgoing">>(
+    `/telegram/${id}/messages`,
+    { method: "POST", body: JSON.stringify({ peerId, message }) },
+  );
 }
 
 export function startTelegramLogin(input: {

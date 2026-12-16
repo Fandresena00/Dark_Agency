@@ -13,24 +13,30 @@ import {
   previewText,
 } from "@/lib/crm-parts";
 import { useCrm } from "@/lib/crm-store";
+import { getTelegramMessages } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import {
   ArrowRight,
   Check,
   Lock,
   MessageSquareText,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Filter = "all" | "unread" | "payer" | "new";
 
 export default function DiscussionsClient() {
-  const { conversations, members, media, me, set } = useCrm();
+  const { conversations, members, media, me, set, refreshTelegram } = useCrm();
   const [selected, setSelected] = useState<string>();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    window.dispatchEvent(new Event("telegram-accounts-updated"));
+  }, []);
 
   const mine = conversations.filter(
     (c) => c.inQueue && c.assignedTo === me?.id,
@@ -68,6 +74,37 @@ export default function DiscussionsClient() {
   const inMyQueue = current?.inQueue && current.assignedTo === me?.id;
   const inOtherQueue = current?.inQueue && !inMyQueue;
 
+  useEffect(() => {
+    if (!current?.telegramAccountId || !current.telegramPeerId) return;
+    let active = true;
+    void getTelegramMessages(current.telegramAccountId, current.telegramPeerId)
+      .then((messages) => {
+        if (!active) return;
+        set((state) => ({
+          ...state,
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === current.id
+              ? {
+                  ...conversation,
+                  messages: [...messages]
+                    .sort((a, b) => a.date - b.date)
+                    .map((message) => ({
+                      id: String(message.id),
+                      from: message.outgoing ? "agent" : "fan",
+                      text: message.text,
+                      at: message.date * 1_000,
+                    })),
+                }
+              : conversation,
+          ),
+        }));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [current?.id, current?.telegramAccountId, current?.telegramPeerId, set]);
+
   const addToQueue = (id: string) => {
     if (!me || full) return;
     set((state) => ({
@@ -93,6 +130,14 @@ export default function DiscussionsClient() {
       >
         <div className="flex items-center gap-4">
           <QueueMeter used={mine.length} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={refreshTelegram}
+          >
+            <RefreshCw className="mr-2 h-4 w-4" /> Actualiser
+          </Button>
           <Link
             href="/app/file"
             className="group inline-flex items-center gap-2 rounded-lg border border-primary/40 px-4 py-2 text-sm text-primary transition-colors hover:bg-primary/10"

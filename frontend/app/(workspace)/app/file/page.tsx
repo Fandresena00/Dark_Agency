@@ -18,6 +18,7 @@ import {
   type MediaAsset,
   type Message,
 } from "@/lib/crm-store";
+import { getTelegramMessages, sendTelegramMessage } from "@/lib/auth";
 import {
   buildPaymentLink,
   mediaForModel,
@@ -103,17 +104,62 @@ export default function FilePage() {
       ),
     }));
 
-  const send = () => {
+  const send = async () => {
     const text = draft.trim();
     if (!current || !text) return;
-    appendMessage(current.id, {
-      id: uid(),
-      from: "agent",
-      text,
-      at: Date.now(),
-    });
+    if (current.telegramAccountId && current.telegramPeerId) {
+      try {
+        const message = await sendTelegramMessage(
+          current.telegramAccountId,
+          current.telegramPeerId,
+          text,
+        );
+        appendMessage(current.id, {
+          id: String(message.id),
+          from: "agent",
+          text: message.text,
+          at: message.date * 1_000,
+        });
+        setDraft("");
+      } catch {
+        // Le brouillon reste visible pour permettre une nouvelle tentative.
+      }
+      return;
+    }
+    appendMessage(current.id, { id: uid(), from: "agent", text, at: Date.now() });
     setDraft("");
   };
+
+  useEffect(() => {
+    if (!current?.telegramAccountId || !current.telegramPeerId) return;
+    let active = true;
+    void getTelegramMessages(current.telegramAccountId, current.telegramPeerId)
+      .then((messages) => {
+        if (!active) return;
+        set((state) => ({
+          ...state,
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === current.id
+              ? {
+                  ...conversation,
+                  messages: [...messages]
+                    .sort((a, b) => a.date - b.date)
+                    .map((message) => ({
+                      id: String(message.id),
+                      from: message.outgoing ? "agent" : "fan",
+                      text: message.text,
+                      at: message.date * 1_000,
+                    })),
+                }
+              : conversation,
+          ),
+        }));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [current?.id, current?.telegramAccountId, current?.telegramPeerId, set]);
 
   /** Gratuit : média envoyé tel quel. Payant : seul le lien de paiement est envoyé. */
   const sendMedia = () => {
@@ -471,7 +517,7 @@ export default function FilePage() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      send();
+                      void send();
                     }
                   }}
                   rows={1}
@@ -479,7 +525,7 @@ export default function FilePage() {
                   className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
                 />
                 <button
-                  onClick={send}
+                  onClick={() => void send()}
                   disabled={!draft.trim()}
                   aria-label="Envoyer"
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity disabled:opacity-30"

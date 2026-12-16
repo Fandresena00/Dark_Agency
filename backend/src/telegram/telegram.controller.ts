@@ -19,6 +19,7 @@ import {
   TelegramTwoFactorDto,
   TelegramVerifyLoginDto,
   UpdateSocialMediaAccessDto,
+  UpdateSocialMediaModelDto,
 } from './telegram.dto.js';
 import { TelegramService } from './telegram.service.js';
 
@@ -128,6 +129,15 @@ export class TelegramController {
       body.restrictedAccess,
       body.userIds,
     );
+  }
+
+  @Patch(':socialMediaId/model')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  updateModel(
+    @Param('socialMediaId') socialMediaId: string,
+    @Body() body: UpdateSocialMediaModelDto,
+  ) {
+    return this.telegram.updateModel(socialMediaId, body.modelId);
   }
 
   @Delete(':socialMediaId')

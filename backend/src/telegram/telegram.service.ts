@@ -55,6 +55,17 @@ export class TelegramService implements OnModuleDestroy {
         displayName: true,
         phoneNumber: true,
         telegramUserId: true,
+        modelId: true,
+        model: {
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            languages: true,
+            availability: true,
+            notes: true,
+          },
+        },
         addedById: true,
         restrictedAccess: true,
         createdAt: true,
@@ -297,6 +308,44 @@ export class TelegramService implements OnModuleDestroy {
     return { socialMediaId, restrictedAccess, userIds: uniqueUserIds };
   }
 
+  async updateModel(socialMediaId: string, modelId: string) {
+    const model = await this.prisma.creatorModel.findUnique({
+      where: { id: modelId },
+      select: { id: true },
+    });
+    if (!model) throw new BadRequestException('Modèle introuvable.');
+
+    const assigned = await this.prisma.socialMedia.findFirst({
+      where: { modelId, NOT: { id: socialMediaId } },
+      select: { id: true },
+    });
+    if (assigned) {
+      throw new BadRequestException('Ce modèle est déjà associé à un autre compte.');
+    }
+    try {
+      return await this.prisma.socialMedia.update({
+        where: { id: socialMediaId },
+        data: { modelId },
+        select: {
+          id: true,
+          modelId: true,
+          model: {
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              languages: true,
+              availability: true,
+              notes: true,
+            },
+          },
+        },
+      });
+    } catch {
+      throw new BadRequestException('Compte social introuvable.');
+    }
+  }
+
   async disconnect(socialMediaId: string) {
     const account = await this.prisma.socialMedia.findUnique({
       where: { id: socialMediaId },
@@ -375,10 +424,15 @@ export class TelegramService implements OnModuleDestroy {
 
     const account = await this.prisma.socialMedia.findUnique({
       where: { id: socialMediaId },
-      select: { sessionEncrypted: true },
+      select: { sessionEncrypted: true, modelId: true },
     });
     if (!account)
       throw new BadRequestException('Aucun compte Telegram connecté.');
+    if (!account.modelId) {
+      throw new BadRequestException(
+        'Associez un modèle à ce compte Telegram avant de consulter ses messages.',
+      );
+    }
 
     const client = this.createClient(
       new StringSession(this.decrypt(account.sessionEncrypted)),
