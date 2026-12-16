@@ -48,6 +48,75 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type TelegramAccount = {
+  id: string;
+  platform: "TELEGRAM";
+  displayName: string | null;
+  phoneNumber: string;
+  telegramUserId: string | null;
+  connected: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type TelegramLoginResult = {
+  connected: boolean;
+  requiresPassword?: boolean;
+  socialMediaId?: string;
+  user?: {
+    id: string | null;
+    username: string | null;
+    firstName: string | null;
+    lastName: string | null;
+  };
+};
+
+export function getTelegramAccounts() {
+  return request<TelegramAccount[]>("/telegram/accounts");
+}
+
+export function startTelegramLogin(input: {
+  phoneNumber: string;
+  displayName?: string;
+}) {
+  return request<{
+    codeSent: boolean;
+    delivery: "sms" | "telegram" | "email";
+    expiresInSeconds: number;
+  }>("/telegram/login/start", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function verifyTelegramLogin(input: {
+  phoneNumber: string;
+  code: string;
+  emailCode?: string;
+}) {
+  return request<TelegramLoginResult>("/telegram/login/verify", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function verifyTelegramTwoFactor(input: {
+  phoneNumber: string;
+  password: string;
+}) {
+  return request<TelegramLoginResult>("/telegram/login/2fa", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function disconnectTelegramAccount(id: string) {
+  return request<{ disconnected: boolean; socialMediaId: string }>(
+    `/telegram/${id}`,
+    { method: "DELETE" },
+  );
+}
+
 export async function signIn(username: string, password: string) {
   const result = await request<{ user: AuthUser }>("/auth/login", {
     method: "POST",

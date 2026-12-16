@@ -2,192 +2,198 @@
 
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
-import { useCrm } from "@/lib/crm-store";
 import {
-  Camera,
-  Check,
-  Clock3,
-  Globe,
-  Link2,
-  MessageCircle,
-  Music2,
-  RefreshCw,
-  Unplug,
-} from "lucide-react";
-import { useState } from "react";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  disconnectTelegramAccount,
+  getTelegramAccounts,
+  startTelegramLogin,
+  verifyTelegramLogin,
+  verifyTelegramTwoFactor,
+  type TelegramAccount,
+} from "@/lib/auth";
+import { useCrm } from "@/lib/crm-store";
+import { Clock3, Link2, LoaderCircle, Send, Unplug } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
-type SocialChannel = "Instagram" | "Facebook" | "TikTok" | "WhatsApp";
-type Provider = {
-  name: SocialChannel;
-  handle: string;
-  connected: boolean;
-  lastSync: string;
-  color: string;
-};
-type InboxMessage = {
-  id: string;
-  channel: SocialChannel;
-  sender: string;
-  handle: string;
-  message: string;
-  time: string;
-  unread: boolean;
-};
+type LoginStep = "phone" | "code" | "password";
+const emptyForm = { displayName: "", phoneNumber: "", code: "", password: "" };
 
-const INITIAL_PROVIDERS: Provider[] = [
-  {
-    name: "Instagram",
-    handle: "@darkagency.official",
-    connected: true,
-    lastSync: "il y a 2 min",
-    color: "bg-fuchsia-500/10 text-fuchsia-600",
-  },
-  {
-    name: "Facebook",
-    handle: "Dark Agency Studio",
-    connected: true,
-    lastSync: "il y a 5 min",
-    color: "bg-blue-500/10 text-blue-600",
-  },
-  {
-    name: "TikTok",
-    handle: "@darkagency",
-    connected: false,
-    lastSync: "Jamais synchronisé",
-    color: "bg-foreground/5 text-foreground",
-  },
-  {
-    name: "WhatsApp",
-    handle: "Compte professionnel",
-    connected: false,
-    lastSync: "Jamais synchronisé",
-    color: "bg-emerald-500/10 text-emerald-600",
-  },
-];
-
-const INITIAL_MESSAGES: InboxMessage[] = [
-  {
-    id: "msg-ig-1",
-    channel: "Instagram",
-    sender: "Camille R.",
-    handle: "@camille.r",
-    message: "Bonjour, est-ce que vous avez un créneau cette semaine ?",
-    time: "10:42",
-    unread: true,
-  },
-  {
-    id: "msg-fb-1",
-    channel: "Facebook",
-    sender: "Léa Martin",
-    handle: "Messenger",
-    message: "Merci pour les informations, je reviens vers vous !",
-    time: "10:18",
-    unread: true,
-  },
-  {
-    id: "msg-ig-2",
-    channel: "Instagram",
-    sender: "Noah D.",
-    handle: "@noah.daily",
-    message: "J’ai envoyé le brief en message privé.",
-    time: "09:56",
-    unread: false,
-  },
-  {
-    id: "msg-fb-2",
-    channel: "Facebook",
-    sender: "Alex P.",
-    handle: "Messenger",
-    message: "Vous pouvez m’en dire plus sur vos offres ?",
-    time: "Hier",
-    unread: false,
-  },
-];
-
-const PLATFORM_ICONS = {
-  Instagram: Camera,
-  Facebook: Globe,
-  TikTok: Music2,
-  WhatsApp: MessageCircle,
-};
+function accountLabel(account: TelegramAccount) {
+  return account.displayName || account.phoneNumber;
+}
 
 export default function ReseauxSociauxPage() {
   const { authRole, authLoading } = useCrm();
-  const [providers, setProviders] = useState(INITIAL_PROVIDERS);
-  const [messages, setMessages] = useState(INITIAL_MESSAGES);
-  const [filter, setFilter] = useState<"Tous" | SocialChannel>("Tous");
+  const [accounts, setAccounts] = useState<TelegramAccount[]>([]);
+  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
-  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [step, setStep] = useState<LoginStep>("phone");
+  const [form, setForm] = useState(emptyForm);
+  const [delivery, setDelivery] = useState<"sms" | "telegram" | "email">("sms");
+  const [submitting, setSubmitting] = useState(false);
+  const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
+
+  const loadAccounts = useCallback(async () => {
+    setLoading(true);
+    try {
+      setAccounts(await getTelegramAccounts());
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Impossible de charger les comptes Telegram.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authLoading || (authRole !== "ADMIN" && authRole !== "SUPER_ADMIN"))
+      return;
+    void Promise.resolve().then(loadAccounts);
+  }, [authLoading, authRole, loadAccounts]);
+
+  function resetDialog() {
+    setStep("phone");
+    setForm(emptyForm);
+    setDelivery("sms");
+    setError("");
+  }
+
+  function setField(field: keyof typeof emptyForm, value: string) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function sendCode() {
+    setError("");
+    if (!/^\+[1-9]\d{7,14}$/.test(form.phoneNumber)) {
+      setError(
+        "Saisissez un numéro au format international, par exemple +261XXXXXXXXX.",
+      );
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const result = await startTelegramLogin({
+        phoneNumber: form.phoneNumber,
+        displayName: form.displayName.trim() || undefined,
+      });
+      setDelivery(result.delivery);
+      setStep("code");
+      setNotice("Code de connexion Telegram envoyé.");
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Envoi du code impossible.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function finishConnection() {
+    setDialogOpen(false);
+    resetDialog();
+    setNotice("Le compte Telegram est maintenant connecté.");
+    await loadAccounts();
+  }
+
+  async function validateCode() {
+    setError("");
+    if (!form.code.trim()) {
+      setError("Saisissez le code reçu.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const result = await verifyTelegramLogin({
+        phoneNumber: form.phoneNumber,
+        code: form.code.trim(),
+        ...(delivery === "email" ? { emailCode: form.code.trim() } : {}),
+      });
+      if (result.requiresPassword) {
+        setStep("password");
+      } else {
+        await finishConnection();
+      }
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Code de connexion invalide.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function validatePassword() {
+    setError("");
+    if (!form.password) {
+      setError("Saisissez le mot de passe de validation en deux étapes.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await verifyTelegramTwoFactor({
+        phoneNumber: form.phoneNumber,
+        password: form.password,
+      });
+      await finishConnection();
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Mot de passe incorrect.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function disconnect(account: TelegramAccount) {
+    if (!window.confirm(`Déconnecter ${accountLabel(account)} de Telegram ?`))
+      return;
+    setError("");
+    setDisconnectingId(account.id);
+    try {
+      await disconnectTelegramAccount(account.id);
+      setAccounts((current) =>
+        current.filter((item) => item.id !== account.id),
+      );
+      setNotice("Le compte Telegram a été déconnecté.");
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Déconnexion impossible.",
+      );
+    } finally {
+      setDisconnectingId(null);
+    }
+  }
 
   if (authLoading) return null;
-  if (authRole !== "ADMIN" && authRole !== "SUPER_ADMIN") {
+  if (authRole !== "ADMIN" && authRole !== "SUPER_ADMIN")
     return (
       <p className="p-8 text-muted-foreground">Réservé aux administrateurs.</p>
     );
-  }
-
-  const connectedCount = providers.filter(
-    (provider) => provider.connected,
-  ).length;
-  const unreadCount = messages.filter((message) => message.unread).length;
-  const filteredMessages = messages.filter(
-    (message) =>
-      (filter === "Tous" || message.channel === filter) &&
-      providers.some(
-        (provider) => provider.name === message.channel && provider.connected,
-      ),
-  );
-
-  function toggleProvider(name: SocialChannel) {
-    setNotice("");
-    setProviders((current) =>
-      current.map((provider) => {
-        if (provider.name !== name) return provider;
-        const connected = !provider.connected;
-        return {
-          ...provider,
-          connected,
-          lastSync: connected ? "À synchroniser" : "Déconnecté",
-        };
-      }),
-    );
-    setNotice(
-      `${name} : connexion simulée mise à jour. Aucun compte externe n’a été contacté.`,
-    );
-  }
-
-  function synchronize() {
-    setSyncing(true);
-    setNotice("Synchronisation de démonstration terminée.");
-    setProviders((current) =>
-      current.map((provider) =>
-        provider.connected
-          ? { ...provider, lastSync: "à l’instant" }
-          : provider,
-      ),
-    );
-    window.setTimeout(() => setSyncing(false), 500);
-  }
-
-  function markRead(id: string) {
-    setMessages((current) =>
-      current.map((message) =>
-        message.id === id ? { ...message, unread: false } : message,
-      ),
-    );
-  }
 
   return (
     <div>
       <PageHead
         title="Réseaux sociaux"
-        sub="Connexions et boîte de réception centralisée"
-      >
-        <span className="rounded border border-primary/30 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-primary">
-          Mode démo
-        </span>
-      </PageHead>
-
+        sub="Gérez les comptes connectés à l’agence"
+      />
       <div className="space-y-8 p-6 md:p-8">
         {notice && (
           <p
@@ -197,199 +203,217 @@ export default function ReseauxSociauxPage() {
             {notice}
           </p>
         )}
-
-        <section
-          aria-label="État des connexions"
-          className="flex flex-wrap gap-x-10 gap-y-4 border-b pb-6"
-        >
-          <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
-              Réseaux connectés
-            </p>
-            <p className="mt-1 font-display text-2xl font-bold">
-              {connectedCount}
-              <span className="ml-1 text-sm font-normal text-muted-foreground">
-                / {providers.length}
-              </span>
-            </p>
-          </div>
-          <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
-              Messages non lus
-            </p>
-            <p className="mt-1 font-display text-2xl font-bold">
-              {unreadCount}
-            </p>
-          </div>
-          <div className="ml-auto flex items-center">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={synchronize}
-              disabled={syncing || connectedCount === 0}
-            >
-              <RefreshCw
-                className={`mr-2 h-4 w-4 ${syncing ? "animate-spin" : ""}`}
-              />
-              {syncing ? "Synchronisation…" : "Synchroniser"}
-            </Button>
-          </div>
-        </section>
-
-        <section>
-          <div className="mb-4 flex items-baseline justify-between gap-4">
+        {error && (
+          <p
+            className="border-l-2 border-destructive px-4 py-2.5 text-sm text-destructive"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
+        <section aria-label="Comptes Telegram">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4 border-b pb-4">
             <div>
               <h2 className="text-sm font-semibold uppercase tracking-wide">
-                Comptes sociaux
+                Telegram
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                Les connexions et statuts affichés sont fictifs.
+                Connectez un ou plusieurs comptes Telegram professionnels.
               </p>
             </div>
+            <Button
+              type="button"
+              onClick={() => {
+                resetDialog();
+                setDialogOpen(true);
+              }}
+            >
+              <Link2 className="mr-2 h-4 w-4" /> Ajouter un compte
+            </Button>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {providers.map((provider) => {
-              const Icon = PLATFORM_ICONS[provider.name];
-              return (
+          {loading ? (
+            <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+              <LoaderCircle className="h-4 w-4 animate-spin" /> Chargement des
+              comptes…
+            </div>
+          ) : accounts.length === 0 ? (
+            <div className="border border-dashed p-8 text-center">
+              <Send
+                className="mx-auto h-7 w-7 text-sky-500"
+                aria-hidden="true"
+              />
+              <p className="mt-3 text-sm font-medium">
+                Aucun compte Telegram connecté
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Ajoutez un compte pour démarrer la connexion sécurisée.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {accounts.map((account) => (
                 <article
-                  key={provider.name}
-                  className="flex min-w-0 items-center gap-4 border-b py-4 md:border md:px-4"
+                  key={account.id}
+                  className="flex min-w-0 items-center gap-4 border p-4"
                 >
-                  <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg ${provider.color}`}
-                  >
-                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600">
+                    <Send className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <h3 className="font-semibold">{provider.name}</h3>
+                      <h3 className="truncate font-semibold">
+                        {accountLabel(account)}
+                      </h3>
                       <span
-                        className={`h-1.5 w-1.5 rounded-full ${provider.connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                        aria-label="Connecté"
                       />
-                      <span className="text-xs text-muted-foreground">
-                        {provider.connected ? "Connecté" : "Non connecté"}
-                      </span>
                     </div>
                     <p className="truncate text-sm text-muted-foreground">
-                      {provider.handle}
+                      {account.phoneNumber}
                     </p>
                     <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <Clock3 className="h-3 w-3" /> {provider.lastSync}
+                      <Clock3 className="h-3 w-3" /> Connecté le{" "}
+                      {new Intl.DateTimeFormat("fr-FR", {
+                        dateStyle: "medium",
+                      }).format(new Date(account.createdAt))}
                     </p>
                   </div>
                   <Button
                     type="button"
                     size="sm"
-                    variant={provider.connected ? "outline" : "default"}
-                    onClick={() => toggleProvider(provider.name)}
+                    variant="outline"
+                    disabled={disconnectingId === account.id}
+                    onClick={() => void disconnect(account)}
                   >
-                    {provider.connected ? (
-                      <>
-                        <Unplug className="mr-2 h-4 w-4" /> Déconnecter
-                      </>
+                    {disconnectingId === account.id ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" />
                     ) : (
                       <>
-                        <Link2 className="mr-2 h-4 w-4" /> Connecter
+                        <Unplug className="mr-2 h-4 w-4" /> Déconnecter
                       </>
                     )}
                   </Button>
                 </article>
-              );
-            })}
-          </div>
-        </section>
-
-        <section>
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-4 border-b pb-4">
-            <div>
-              <h2 className="text-sm font-semibold uppercase tracking-wide">
-                Boîte de réception
-              </h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Aperçu de messages fictifs provenant des comptes connectés.
-              </p>
-            </div>
-            <div
-              className="flex flex-wrap gap-1"
-              role="group"
-              aria-label="Filtrer par réseau"
-            >
-              {(
-                ["Tous", "Instagram", "Facebook", "TikTok", "WhatsApp"] as const
-              ).map((channel) => (
-                <Button
-                  key={channel}
-                  type="button"
-                  size="sm"
-                  variant={filter === channel ? "secondary" : "ghost"}
-                  onClick={() => setFilter(channel)}
-                >
-                  {channel}
-                </Button>
               ))}
             </div>
-          </div>
-
-          <div className="divide-y">
-            {filteredMessages.length === 0 ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">
-                Aucun message pour ce filtre ou réseau non connecté.
-              </p>
-            ) : (
-              filteredMessages.map((message) => {
-                const Icon = PLATFORM_ICONS[message.channel];
-                return (
-                  <article
-                    key={message.id}
-                    className="flex items-start gap-3 py-4"
-                  >
-                    <div
-                      className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${INITIAL_PROVIDERS.find((provider) => provider.name === message.channel)?.color}`}
-                    >
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                        <h3 className="text-sm font-semibold">
-                          {message.sender}
-                        </h3>
-                        <span className="text-xs text-muted-foreground">
-                          {message.handle} · {message.channel}
-                        </span>
-                        {message.unread && (
-                          <span
-                            className="h-1.5 w-1.5 rounded-full bg-primary"
-                            aria-label="Non lu"
-                          />
-                        )}
-                      </div>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {message.message}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-2">
-                      <time className="text-xs text-muted-foreground">
-                        {message.time}
-                      </time>
-                      {message.unread && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Marquer le message de ${message.sender} comme lu`}
-                          onClick={() => markRead(message.id)}
-                        >
-                          <Check className="mr-1 h-3.5 w-3.5" /> Lu
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </div>
+          )}
         </section>
       </div>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) resetDialog();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Connecter un compte Telegram</DialogTitle>
+            <DialogDescription>
+              {step === "phone" &&
+                "Saisissez le numéro du compte à connecter. Telegram enverra un code de confirmation."}
+              {step === "code" &&
+                `Saisissez le code envoyé par ${delivery === "telegram" ? "Telegram" : delivery === "email" ? "e-mail" : "SMS"}.`}
+              {step === "password" &&
+                "Ce compte utilise la validation en deux étapes. Saisissez son mot de passe Telegram."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            {step === "phone" && (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="telegram-name">
+                    Nom affiché{" "}
+                    <span className="text-muted-foreground">(facultatif)</span>
+                  </Label>
+                  <Input
+                    id="telegram-name"
+                    value={form.displayName}
+                    maxLength={80}
+                    onChange={(event) =>
+                      setField("displayName", event.target.value)
+                    }
+                    placeholder="Ex. Support France"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="telegram-phone">Numéro Telegram</Label>
+                  <Input
+                    id="telegram-phone"
+                    value={form.phoneNumber}
+                    onChange={(event) =>
+                      setField("phoneNumber", event.target.value)
+                    }
+                    placeholder="+261XXXXXXXXX"
+                    inputMode="tel"
+                    autoComplete="tel"
+                  />
+                </div>
+              </>
+            )}
+            {step === "code" && (
+              <div className="space-y-2">
+                <Label htmlFor="telegram-code">Code de confirmation</Label>
+                <Input
+                  id="telegram-code"
+                  value={form.code}
+                  onChange={(event) => setField("code", event.target.value)}
+                  placeholder="12345"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                />
+              </div>
+            )}
+            {step === "password" && (
+              <div className="space-y-2">
+                <Label htmlFor="telegram-password">Mot de passe 2FA</Label>
+                <Input
+                  id="telegram-password"
+                  value={form.password}
+                  onChange={(event) => setField("password", event.target.value)}
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                />
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            {step === "code" && (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={submitting}
+                onClick={() => setStep("phone")}
+              >
+                Modifier le numéro
+              </Button>
+            )}
+            <Button
+              type="button"
+              disabled={submitting}
+              onClick={() =>
+                void (step === "phone"
+                  ? sendCode()
+                  : step === "code"
+                    ? validateCode()
+                    : validatePassword())
+              }
+            >
+              {submitting && (
+                <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />
+              )}
+              {step === "phone"
+                ? "Envoyer le code"
+                : step === "code"
+                  ? "Vérifier le code"
+                  : "Connecter le compte"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
