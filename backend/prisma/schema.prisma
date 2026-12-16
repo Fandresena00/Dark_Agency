@@ -15,6 +15,10 @@ enum UserRole {
   VIRTUAL_ASSISTANT
 }
 
+enum SocialPlatform {
+  TELEGRAM
+}
+
 model User {
   id                    String           @id @default(uuid()) @db.Uuid
   username              String           @unique
@@ -30,10 +34,45 @@ model User {
   createdAt             DateTime         @default(now()) @db.Timestamptz(6)
   updatedAt             DateTime         @updatedAt @db.Timestamptz(6)
   sessions              Session[]
+  addedSocialMedia      SocialMedia[]
+  socialMediaAccess     SocialMediaAccess[]
+  grantedSocialMedia    SocialMediaAccess[] @relation("SocialMediaGrantor")
   userPermissions       UserPermission[]
   loginAttempts          LoginAttempt[]
   passwordResets         PasswordReset[] @relation("PasswordResetUser")
   initiatedPasswordResets PasswordReset[] @relation("PasswordResetInitiator")
+}
+
+model SocialMedia {
+  id               String             @id @default(uuid()) @db.Uuid
+  platform         SocialPlatform     @default(TELEGRAM)
+  addedById        String             @db.Uuid
+  addedBy          User               @relation(fields: [addedById], references: [id], onDelete: Cascade)
+  displayName      String?
+  phoneNumber      String
+  telegramUserId   String?
+  sessionEncrypted String             @db.Text
+  restrictedAccess Boolean            @default(false)
+  accessGrants     SocialMediaAccess[]
+  createdAt        DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime           @updatedAt @db.Timestamptz(6)
+
+  @@index([platform])
+  @@index([addedById])
+  @@unique([platform, telegramUserId])
+}
+
+model SocialMediaAccess {
+  socialMediaId String      @db.Uuid
+  userId        String      @db.Uuid
+  grantedById   String      @db.Uuid
+  socialMedia   SocialMedia @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy     User        @relation("SocialMediaGrantor", fields: [grantedById], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now()) @db.Timestamptz(6)
+
+  @@id([socialMediaId, userId])
+  @@index([userId])
 }
 
 model Session {

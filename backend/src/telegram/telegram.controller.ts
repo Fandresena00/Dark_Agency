@@ -1,0 +1,141 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { CurrentUser, Roles } from '../auth/decorators/auth.decorators.js';
+import type { AuthenticatedUser } from '../auth/types/auth.types.js';
+import { UserRole } from '../generated/prisma/enums.js';
+import {
+  TelegramSendMessageDto,
+  TelegramStartLoginDto,
+  TelegramTwoFactorDto,
+  TelegramVerifyLoginDto,
+  UpdateSocialMediaAccessDto,
+} from './telegram.dto.js';
+import { TelegramService } from './telegram.service.js';
+
+@Controller('telegram')
+export class TelegramController {
+  constructor(private readonly telegram: TelegramService) {}
+
+  @Get('accounts')
+  accounts(@CurrentUser() user: AuthenticatedUser) {
+    return this.telegram.listAccounts(user.id, user.role);
+  }
+
+  @Post('login/start')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  startLogin(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: TelegramStartLoginDto,
+  ) {
+    return this.telegram.startLogin(
+      user.id,
+      body.phoneNumber,
+      body.displayName,
+    );
+  }
+
+  @Post('login/verify')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  verifyLogin(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: TelegramVerifyLoginDto,
+  ) {
+    return this.telegram.verifyLogin(
+      user.id,
+      body.phoneNumber,
+      body.code,
+      body.emailCode,
+      user.role,
+    );
+  }
+
+  @Post('login/2fa')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  verifyTwoFactor(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: TelegramTwoFactorDto,
+  ) {
+    return this.telegram.verifyTwoFactor(
+      user.id,
+      body.phoneNumber,
+      body.password,
+      user.role,
+    );
+  }
+
+  @Get(':socialMediaId/dialogs')
+  dialogs(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+  ) {
+    return this.telegram.getDialogs(socialMediaId, user.id, user.role);
+  }
+
+  @Get(':socialMediaId/dialogs/:peerId/messages')
+  messages(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+    @Param('peerId') peerId: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit = 30,
+  ) {
+    return this.telegram.getMessages(
+      socialMediaId,
+      user.id,
+      user.role,
+      peerId,
+      limit,
+    );
+  }
+
+  @Post(':socialMediaId/messages')
+  sendMessage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+    @Body() body: TelegramSendMessageDto,
+  ) {
+    return this.telegram.sendMessage(
+      socialMediaId,
+      user.id,
+      user.role,
+      body.peerId,
+      body.message,
+    );
+  }
+
+  @Patch(':socialMediaId/access')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  updateAccess(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+    @Body() body: UpdateSocialMediaAccessDto,
+  ) {
+    return this.telegram.updateAccess(
+      socialMediaId,
+      user.id,
+      body.restrictedAccess,
+      body.userIds,
+    );
+  }
+
+  @Delete(':socialMediaId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  disconnect(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+  ) {
+    return this.telegram.disconnect(socialMediaId);
+  }
+}

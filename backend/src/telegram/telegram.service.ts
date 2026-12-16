@@ -1,0 +1,564 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { TelegramClient } from 'teleproto';
+import { StringSession } from 'teleproto/sessions';
+import { Api } from 'teleproto/tl';
+import { UserRole } from '../generated/prisma/enums.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+interface PendingLogin {
+  addedById: string;
+  phoneNumber: string;
+  displayName?: string;
+  client: TelegramClient;
+  phoneCodeHash: string;
+  emailCodeSent: boolean;
+  expiresAt: number;
+  timer: NodeJS.Timeout;
+}
+
+@Injectable()
+export class TelegramService implements OnModuleDestroy {
+  private readonly pendingLogins = new Map<string, PendingLogin>();
+  private readonly clients = new Map<string, TelegramClient>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
+
+  async listAccounts(userId: string, role: UserRole) {
+    const isAdmin = role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
+    const accounts = await this.prisma.socialMedia.findMany({
+      where: {
+        platform: 'TELEGRAM',
+        ...(isAdmin
+          ? {}
+          : {
+              OR: [
+                { restrictedAccess: false },
+                { addedById: userId },
+                { accessGrants: { some: { userId } } },
+              ],
+            }),
+      },
+      select: {
+        id: true,
+        platform: true,
+        displayName: true,
+        phoneNumber: true,
+        telegramUserId: true,
+        addedById: true,
+        restrictedAccess: true,
+        createdAt: true,
+        updatedAt: true,
+        addedBy: { select: { id: true, username: true, name: true } },
+        accessGrants: {
+          select: {
+            user: {
+              select: { id: true, username: true, name: true, role: true },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return accounts.map(({ accessGrants, ...account }) => ({
+      ...account,
+      connected: true,
+      accessGrants: isAdmin
+        ? accessGrants.map((grant) => grant.user)
+        : undefined,
+    }));
+  }
+
+  async startLogin(userId: string, phoneNumber: string, displayName?: string) {
+    await this.clearPending(userId);
+    const client = this.createClient(new StringSession(''));
+    try {
+      await client.connect();
+      const { phoneCodeHash, isCodeViaApp, emailRequired, emailCodeSent } =
+        await client.sendCode(this.apiCredentials(), phoneNumber);
+      if (emailRequired) {
+        await client.disconnect();
+        throw new BadRequestException(
+          'Telegram exige la configuration initiale d’une adresse e-mail. Ce parcours doit être terminé dans l’application Telegram officielle.',
+        );
+      }
+      const timer = setTimeout(() => {
+        void this.clearPending(userId);
+      }, 5 * 60_000);
+      timer.unref();
+      this.pendingLogins.set(userId, {
+        addedById: userId,
+        phoneNumber,
+        displayName,
+        client,
+        phoneCodeHash,
+        emailCodeSent: Boolean(emailCodeSent),
+        expiresAt: Date.now() + 5 * 60_000,
+        timer,
+      });
+      return {
+        codeSent: true,
+        delivery:
+          emailRequired || emailCodeSent
+            ? 'email'
+            : isCodeViaApp
+              ? 'telegram'
+              : 'sms',
+        expiresInSeconds: 300,
+      };
+    } catch (error) {
+      await client.disconnect().catch(() => undefined);
+      throw this.toRequestError(error);
+    }
+  }
+
+  async verifyLogin(
+    userId: string,
+    phoneNumber: string,
+    code: string,
+    emailCode?: string,
+    _role?: UserRole,
+  ) {
+    const pending = this.getPending(userId, phoneNumber);
+    if (pending.emailCodeSent && !emailCode) {
+      throw new BadRequestException(
+        'Saisissez le code envoyé à l’adresse e-mail de votre compte Telegram dans le champ emailCode.',
+      );
+    }
+    try {
+      const authorization = await pending.client.invoke(
+        new Api.auth.SignIn({
+          phoneNumber,
+          phoneCodeHash: pending.phoneCodeHash,
+          ...(pending.emailCodeSent
+            ? {
+                emailVerification: new Api.EmailVerificationCode({
+                  code: emailCode!,
+                }),
+              }
+            : { phoneCode: code }),
+        }),
+      );
+      if (authorization instanceof Api.auth.AuthorizationSignUpRequired) {
+        throw new BadRequestException(
+          'Ce numéro Telegram ne possède pas encore de compte. La création de compte est désactivée.',
+        );
+      }
+      const account = await this.saveAccount(pending, authorization.user);
+      return {
+        connected: true,
+        socialMediaId: account.id,
+        user: this.telegramUser(authorization.user),
+      };
+    } catch (error) {
+      if (this.errorCode(error) === 'SESSION_PASSWORD_NEEDED') {
+        return { connected: false, requiresPassword: true };
+      }
+      if (error instanceof BadRequestException) throw error;
+      throw this.toRequestError(error);
+    }
+  }
+
+  async verifyTwoFactor(
+    userId: string,
+    phoneNumber: string,
+    password: string,
+    _role?: UserRole,
+  ) {
+    const pending = this.getPending(userId, phoneNumber);
+    try {
+      const telegramUser = await pending.client.signInWithPassword(
+        this.apiCredentials(),
+        { password: async () => password, onError: async () => true },
+      );
+      const account = await this.saveAccount(pending, telegramUser);
+      return {
+        connected: true,
+        socialMediaId: account.id,
+        user: this.telegramUser(telegramUser),
+      };
+    } catch (error) {
+      throw this.toRequestError(error);
+    }
+  }
+
+  async getDialogs(socialMediaId: string, userId: string, role: UserRole) {
+    const client = await this.getClient(socialMediaId, userId, role);
+    const dialogs = await client.getDialogs({ limit: 100 });
+    return dialogs.map((dialog) => ({
+      peerId: dialog.id?.toString() ?? '',
+      title: dialog.title ?? dialog.name ?? 'Conversation',
+      unreadCount: dialog.unreadCount,
+      isUser: dialog.isUser,
+      isGroup: dialog.isGroup,
+      isChannel: dialog.isChannel,
+      lastMessage: dialog.message
+        ? {
+            id: dialog.message.id,
+            text: dialog.message.message ?? '',
+            date: dialog.message.date,
+            outgoing: dialog.message.out,
+          }
+        : null,
+    }));
+  }
+
+  async getMessages(
+    socialMediaId: string,
+    userId: string,
+    role: UserRole,
+    peerId: string,
+    requestedLimit: number,
+  ) {
+    const client = await this.getClient(socialMediaId, userId, role);
+    const peer = await this.resolvePeer(client, peerId);
+    const messages = await client.getMessages(peer, {
+      limit: Math.min(100, Math.max(1, requestedLimit)),
+    });
+    return messages.map((message) => ({
+      id: message.id,
+      text: message.message ?? '',
+      date: message.date,
+      outgoing: message.out,
+      senderId: message.senderId?.toString() ?? null,
+      replyToMessageId: message.replyTo?.replyToMsgId ?? null,
+    }));
+  }
+
+  async sendMessage(
+    socialMediaId: string,
+    userId: string,
+    role: UserRole,
+    peerId: string,
+    text: string,
+  ) {
+    const client = await this.getClient(socialMediaId, userId, role);
+    const peer = await this.resolvePeer(client, peerId);
+    const message = await client.sendMessage(peer, { message: text });
+    return {
+      id: message.id,
+      text: message.message ?? '',
+      date: message.date,
+      outgoing: message.out,
+    };
+  }
+
+  async updateAccess(
+    socialMediaId: string,
+    grantedById: string,
+    restrictedAccess: boolean,
+    userIds: string[],
+  ) {
+    const account = await this.prisma.socialMedia.findUnique({
+      where: { id: socialMediaId },
+      select: { id: true },
+    });
+    if (!account) throw new BadRequestException('Compte social introuvable.');
+    const uniqueUserIds = [...new Set(userIds)];
+    if (uniqueUserIds.length) {
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: uniqueUserIds }, isActive: true },
+        select: { id: true },
+      });
+      if (users.length !== uniqueUserIds.length) {
+        throw new BadRequestException(
+          'Un ou plusieurs utilisateurs sont introuvables ou inactifs.',
+        );
+      }
+    }
+    await this.prisma.$transaction([
+      this.prisma.socialMedia.update({
+        where: { id: socialMediaId },
+        data: { restrictedAccess },
+      }),
+      this.prisma.socialMediaAccess.deleteMany({ where: { socialMediaId } }),
+      ...(uniqueUserIds.length
+        ? [
+            this.prisma.socialMediaAccess.createMany({
+              data: uniqueUserIds.map((userId) => ({
+                socialMediaId,
+                userId,
+                grantedById,
+              })),
+            }),
+          ]
+        : []),
+    ]);
+    return { socialMediaId, restrictedAccess, userIds: uniqueUserIds };
+  }
+
+  async disconnect(socialMediaId: string) {
+    const account = await this.prisma.socialMedia.findUnique({
+      where: { id: socialMediaId },
+      select: { sessionEncrypted: true },
+    });
+    if (!account) throw new BadRequestException('Compte social introuvable.');
+    let client = this.clients.get(socialMediaId);
+    if (!client) {
+      client = this.createClient(
+        new StringSession(this.decrypt(account.sessionEncrypted)),
+      );
+      await client.connect();
+    }
+    this.clients.delete(socialMediaId);
+    if (client) await client.logOut().catch(() => client.disconnect());
+    await this.prisma.socialMedia.delete({ where: { id: socialMediaId } });
+    return { disconnected: true, socialMediaId };
+  }
+
+  async onModuleDestroy() {
+    for (const pendingUserId of this.pendingLogins.keys()) {
+      await this.clearPending(pendingUserId);
+    }
+    await Promise.all(
+      [...this.clients.values()].map((client) =>
+        client.disconnect().catch(() => undefined),
+      ),
+    );
+    this.clients.clear();
+  }
+
+  private async saveAccount(pending: PendingLogin, telegramUser: Api.TypeUser) {
+    const serializedSession = pending.client.session.save();
+    if (!serializedSession) {
+      throw new ServiceUnavailableException(
+        'La session Telegram n’a pas pu être sérialisée.',
+      );
+    }
+    const encryptedSession = this.encrypt(serializedSession);
+    const telegramUserId =
+      'id' in telegramUser ? telegramUser.id.toString() : null;
+    if (telegramUserId) {
+      const duplicate = await this.prisma.socialMedia.findFirst({
+        where: { platform: 'TELEGRAM', telegramUserId },
+        select: { id: true },
+      });
+      if (duplicate) {
+        throw new BadRequestException(
+          'Ce compte Telegram est déjà enregistré.',
+        );
+      }
+    }
+    const account = await this.prisma.socialMedia.create({
+      data: {
+        addedById: pending.addedById,
+        displayName: pending.displayName,
+        phoneNumber: pending.phoneNumber,
+        telegramUserId,
+        sessionEncrypted: encryptedSession,
+      },
+    });
+    clearTimeout(pending.timer);
+    this.pendingLogins.delete(pending.addedById);
+    this.clients.set(account.id, pending.client);
+    return account;
+  }
+
+  private async getClient(
+    socialMediaId: string,
+    userId: string,
+    role: UserRole,
+  ) {
+    await this.assertAccess(socialMediaId, userId, role);
+    const active = this.clients.get(socialMediaId);
+    if (active) return active;
+
+    const account = await this.prisma.socialMedia.findUnique({
+      where: { id: socialMediaId },
+      select: { sessionEncrypted: true },
+    });
+    if (!account)
+      throw new BadRequestException('Aucun compte Telegram connecté.');
+
+    const client = this.createClient(
+      new StringSession(this.decrypt(account.sessionEncrypted)),
+    );
+    try {
+      await client.connect();
+      if (!(await client.checkAuthorization())) {
+        await this.prisma.socialMedia.delete({ where: { id: socialMediaId } });
+        throw new BadRequestException(
+          'La session Telegram a expiré. Reconnectez le compte.',
+        );
+      }
+      this.clients.set(socialMediaId, client);
+      return client;
+    } catch (error) {
+      await client.disconnect().catch(() => undefined);
+      throw error instanceof BadRequestException
+        ? error
+        : this.toRequestError(error);
+    }
+  }
+
+  private async assertAccess(
+    socialMediaId: string,
+    userId: string,
+    role: UserRole,
+  ) {
+    const account = await this.prisma.socialMedia.findUnique({
+      where: { id: socialMediaId },
+      select: {
+        restrictedAccess: true,
+        addedById: true,
+        accessGrants: { where: { userId }, select: { userId: true } },
+      },
+    });
+    if (!account) throw new BadRequestException('Compte social introuvable.');
+    const isAdmin = role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
+    const hasAccess =
+      !account.restrictedAccess ||
+      account.addedById === userId ||
+      isAdmin ||
+      account.accessGrants.length > 0;
+    if (!hasAccess)
+      throw new ForbiddenException('Accès à ce compte social refusé.');
+  }
+
+  private async resolvePeer(client: TelegramClient, peerId: string) {
+    const dialogs = await client.getDialogs({ limit: 200 });
+    const dialog = dialogs.find((item) => item.id?.toString() === peerId);
+    if (dialog?.entity) return dialog.entity;
+    return client.getEntity(peerId);
+  }
+
+  private createClient(session: StringSession) {
+    return new TelegramClient(
+      session,
+      this.apiCredentials().apiId,
+      this.apiCredentials().apiHash,
+      { connectionRetries: 3 },
+    );
+  }
+
+  private apiCredentials() {
+    const apiId = Number(this.config.get<string>('TELEGRAM_API_ID'));
+    const apiHash = this.config.get<string>('TELEGRAM_API_HASH');
+    if (!Number.isInteger(apiId) || apiId <= 0 || !apiHash) {
+      throw new ServiceUnavailableException(
+        'Configurez TELEGRAM_API_ID et TELEGRAM_API_HASH dans le backend.',
+      );
+    }
+    return { apiId, apiHash };
+  }
+
+  private getPending(userId: string, phoneNumber: string) {
+    const pending = this.pendingLogins.get(userId);
+    if (
+      !pending ||
+      pending.phoneNumber !== phoneNumber ||
+      pending.expiresAt <= Date.now()
+    ) {
+      throw new BadRequestException(
+        'Aucune connexion en attente pour ce numéro. Demandez un nouveau code.',
+      );
+    }
+    return pending;
+  }
+
+  private async clearPending(userId: string) {
+    const pending = this.pendingLogins.get(userId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingLogins.delete(userId);
+    await pending.client.disconnect().catch(() => undefined);
+  }
+
+  private encrypt(value: string) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.encryptionKey(), iv);
+    const encrypted = Buffer.concat([
+      cipher.update(value, 'utf8'),
+      cipher.final(),
+    ]);
+    return [iv, cipher.getAuthTag(), encrypted]
+      .map((part) => part.toString('base64url'))
+      .join('.');
+  }
+
+  private decrypt(value: string) {
+    const [iv, authTag, encrypted] = value
+      .split('.')
+      .map((part) => Buffer.from(part, 'base64url'));
+    if (
+      !iv ||
+      !authTag ||
+      !encrypted ||
+      iv.length !== 12 ||
+      authTag.length !== 16
+    ) {
+      throw new ServiceUnavailableException(
+        'Session Telegram stockée invalide.',
+      );
+    }
+    try {
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        this.encryptionKey(),
+        iv,
+      );
+      decipher.setAuthTag(authTag);
+      return Buffer.concat([
+        decipher.update(encrypted),
+        decipher.final(),
+      ]).toString('utf8');
+    } catch {
+      throw new ServiceUnavailableException(
+        'Impossible de déchiffrer la session Telegram. Vérifiez TELEGRAM_SESSION_KEY.',
+      );
+    }
+  }
+
+  private encryptionKey() {
+    const configuredKey = this.config.get<string>('TELEGRAM_SESSION_KEY');
+    if (!configuredKey) {
+      throw new ServiceUnavailableException(
+        'Configurez TELEGRAM_SESSION_KEY avec une clé aléatoire de 32 octets encodée en base64.',
+      );
+    }
+    const key = Buffer.from(configuredKey, 'base64');
+    if (key.length !== 32) {
+      throw new ServiceUnavailableException(
+        'TELEGRAM_SESSION_KEY doit décoder exactement 32 octets.',
+      );
+    }
+    return key;
+  }
+
+  private telegramUser(user: Api.TypeUser) {
+    return {
+      id: 'id' in user ? user.id.toString() : null,
+      username: 'username' in user ? (user.username ?? null) : null,
+      firstName: 'firstName' in user ? (user.firstName ?? null) : null,
+      lastName: 'lastName' in user ? (user.lastName ?? null) : null,
+    };
+  }
+
+  private errorCode(error: unknown) {
+    return typeof error === 'object' && error && 'errorMessage' in error
+      ? String(error.errorMessage)
+      : '';
+  }
+
+  private toRequestError(error: unknown) {
+    if (
+      error instanceof BadRequestException ||
+      error instanceof ServiceUnavailableException
+    ) {
+      return error;
+    }
+    const message =
+      error instanceof Error ? error.message : 'Erreur Telegram inconnue.';
+    return new BadRequestException(message.slice(0, 300));
+  }
+}
