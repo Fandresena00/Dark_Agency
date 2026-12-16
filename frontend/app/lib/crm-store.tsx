@@ -15,7 +15,7 @@ import {
   type AccountRole,
   type AuthUser,
 } from "./auth";
-import { type Member, type State } from "./crm-types";
+import { emptyState, type Member, type State } from "./crm-types";
 import { DEMO_ADMIN_ID, adoptDemoOwner, buildDemoState } from "./demo-data";
 
 export type {
@@ -58,13 +58,20 @@ type Ctx = State & {
 const C = createContext<Ctx | null>(null);
 
 export function CrmProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<State>(buildDemoState);
+  const [state, setState] = useState<State>(emptyState);
   const stateRef = useRef(state);
   const [hydrated] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    const next = buildDemoState();
+    stateRef.current = next;
+    const frame = window.requestAnimationFrame(() => setState(next));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     let active = true;

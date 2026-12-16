@@ -18,6 +18,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const LINK = (id: string) => `https://pay.dark-agency.app/m/${id}`;
+const DEMO_NOW = Date.UTC(2026, 11, 16, 12, 0, 0);
 
 function msg(
   id: string,
@@ -26,7 +27,7 @@ function msg(
   ago: number,
   extra: Partial<Pick<Message, "price" | "mediaId" | "unlocked" | "link">> = {},
 ): Message {
-  return { id, from, text, at: Date.now() - ago, ...extra };
+  return { id, from, text, at: DEMO_NOW - ago, ...extra };
 }
 
 const models: ModelProfile[] = [
@@ -74,7 +75,7 @@ const asset = (
   kind,
   mimeType: kind === "video" ? "video/mp4" : "image/jpeg",
   size,
-  createdAt: Date.now() - daysAgo * DAY,
+  createdAt: DEMO_NOW - daysAgo * DAY,
 });
 
 const media: MediaAsset[] = [
@@ -350,7 +351,7 @@ const scripts: Script[] = [
 ];
 
 /** ~1 an de ventes, générées avec une graine fixe : mêmes courbes à chaque rechargement. */
-function genSales(): Sale[] {
+function genSales(now = DEMO_NOW): Sale[] {
   let seed = 20261216;
   const rnd = () =>
     (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -389,7 +390,6 @@ function genSales(): Sale[] {
     "Paul",
     "Adam",
   ];
-  const now = Date.now();
   const startToday = new Date(new Date(now).setHours(0, 0, 0, 0)).getTime();
   const out: Sale[] = [];
   let n = 0;
@@ -419,7 +419,7 @@ function genSales(): Sale[] {
   return out;
 }
 
-export function buildDemoState(): State {
+export function buildDemoState(now = DEMO_NOW): State {
   return {
     members: [
       {
@@ -463,7 +463,7 @@ export function buildDemoState(): State {
     media,
     conversations,
     scripts,
-    sales: genSales(),
+    sales: genSales(now),
     activeModelId: "model-1",
   };
 }
