@@ -320,7 +320,9 @@ export class TelegramService implements OnModuleDestroy {
       select: { id: true },
     });
     if (assigned) {
-      throw new BadRequestException('Ce modèle est déjà associé à un autre compte.');
+      throw new BadRequestException(
+        'Ce modèle est déjà associé à un autre compte.',
+      );
     }
     try {
       return await this.prisma.socialMedia.update({
@@ -424,15 +426,10 @@ export class TelegramService implements OnModuleDestroy {
 
     const account = await this.prisma.socialMedia.findUnique({
       where: { id: socialMediaId },
-      select: { sessionEncrypted: true, modelId: true },
+      select: { sessionEncrypted: true },
     });
     if (!account)
       throw new BadRequestException('Aucun compte Telegram connecté.');
-    if (!account.modelId) {
-      throw new BadRequestException(
-        'Associez un modèle à ce compte Telegram avant de consulter ses messages.',
-      );
-    }
 
     const client = this.createClient(
       new StringSession(this.decrypt(account.sessionEncrypted)),

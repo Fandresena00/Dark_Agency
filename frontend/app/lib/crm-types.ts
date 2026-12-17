@@ -1,4 +1,10 @@
 export type Role = "admin" | "agent";
+export type AccountRoleName =
+  | "SUPER_ADMIN"
+  | "ADMIN"
+  | "MANAGER"
+  | "CHATTEUR"
+  | "VIRTUAL_ASSISTANT";
 export type Member = {
   id: string;
   name: string;
@@ -6,6 +12,9 @@ export type Member = {
   role: Role;
   active: boolean;
   removed?: boolean;
+  accountRole?: AccountRoleName | undefined;
+  walletAddress?: string | undefined;
+  walletCurrency?: "USDC" | "USDT" | undefined;
 };
 export type ModelProfile = {
   id: string;
@@ -39,6 +48,8 @@ export type Message = {
 };
 export type Conversation = {
   id: string;
+  telegramAccountId?: string | undefined;
+  telegramPeerId?: string | undefined;
   fan: string;
   unread: number;
   payer: boolean;
@@ -48,8 +59,7 @@ export type Conversation = {
   modelId: string;
   spent: number;
   messages: Message[];
-  telegramAccountId?: string | undefined;
-  telegramPeerId?: string | undefined;
+  profileUrl?: string | undefined;
 };
 /** `global` : visible par toute l'équipe, créé par un manager/admin. `personal` : visible uniquement par son auteur. */
 export type Script = {
@@ -66,6 +76,37 @@ export type Sale = {
   label: string;
   agentId: string;
   fan: string;
+  fanProfileUrl?: string | undefined;
+  mediaId?: string | undefined;
+  modelId?: string | undefined;
+};
+/** Demande de versement crypto : `pending` jusqu'au traitement du lundi, puis `paid`. */
+export type Payout = {
+  id: string;
+  memberId: string;
+  at: number;
+  amountEur: number;
+  amountUsd: number;
+  currency: "USDC" | "USDT";
+  network: "Solana";
+  address: string;
+  status: "pending" | "paid" | "failed";
+  txHash?: string | undefined;
+};
+export type Invoice = {
+  id: string;
+  number: string;
+  memberId: string;
+  memberName: string;
+  memberLogin: string;
+  at: number;
+  periodStart: number;
+  periodEnd: number;
+  lines: { label: string; amountEur: number }[];
+  totalEur: number;
+  totalUsd: number;
+  currency: "USDC" | "USDT";
+  address?: string | undefined;
 };
 export type PendingMember = {
   id: string;
@@ -81,6 +122,8 @@ export type State = {
   sales: Sale[];
   media: MediaAsset[];
   models: ModelProfile[];
+  payouts: Payout[];
+  invoices: Invoice[];
   activeModelId: string;
   userId?: string | undefined;
 };
@@ -92,5 +135,7 @@ export const emptyState = (): State => ({
   sales: [],
   media: [],
   models: [],
+  payouts: [],
+  invoices: [],
   activeModelId: "",
 });

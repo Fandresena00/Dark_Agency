@@ -1,6 +1,7 @@
 "use client";
 
 import { MediaAssetView } from "@/components/MediaAssetView";
+import { getTelegramMessages, sendTelegramMessage } from "@/lib/auth";
 import {
   Avatar,
   MAX_QUEUE,
@@ -18,7 +19,6 @@ import {
   type MediaAsset,
   type Message,
 } from "@/lib/crm-store";
-import { getTelegramMessages, sendTelegramMessage } from "@/lib/auth";
 import {
   buildPaymentLink,
   mediaForModel,
@@ -55,6 +55,7 @@ export default function FilePage() {
   const [picked, setPicked] = useState<MediaAsset>();
   const [paid, setPaid] = useState(true);
   const [price, setPrice] = useState("25");
+  const [sendError, setSendError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
   const current = queue.find((c) => c.id === selected) ?? queue[0];
@@ -89,48 +90,6 @@ export default function FilePage() {
   }, [current?.id, current?.messages.length]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTrayOpen(false);
-    setPicked(undefined);
-  }, [current?.id]);
-
-  const appendMessage = (conversationId: string, message: Message) =>
-    set((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === conversationId
-          ? { ...c, messages: [...c.messages, message] }
-          : c,
-      ),
-    }));
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!current || !text) return;
-    if (current.telegramAccountId && current.telegramPeerId) {
-      try {
-        const message = await sendTelegramMessage(
-          current.telegramAccountId,
-          current.telegramPeerId,
-          text,
-        );
-        appendMessage(current.id, {
-          id: String(message.id),
-          from: "agent",
-          text: message.text,
-          at: message.date * 1_000,
-        });
-        setDraft("");
-      } catch {
-        // Le brouillon reste visible pour permettre une nouvelle tentative.
-      }
-      return;
-    }
-    appendMessage(current.id, { id: uid(), from: "agent", text, at: Date.now() });
-    setDraft("");
-  };
-
-  useEffect(() => {
     if (!current?.telegramAccountId || !current.telegramPeerId) return;
     let active = true;
     void getTelegramMessages(current.telegramAccountId, current.telegramPeerId)
@@ -154,12 +113,67 @@ export default function FilePage() {
               : conversation,
           ),
         }));
+        setSendError("");
       })
-      .catch(() => undefined);
+      .catch((failure: unknown) => {
+        if (active) {
+          setSendError(
+            failure instanceof Error
+              ? failure.message
+              : "Impossible de charger les messages Telegram.",
+          );
+        }
+      });
     return () => {
       active = false;
     };
   }, [current?.id, current?.telegramAccountId, current?.telegramPeerId, set]);
+
+  const appendMessage = (conversationId: string, message: Message) =>
+    set((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === conversationId
+          ? { ...c, messages: [...c.messages, message] }
+          : c,
+      ),
+    }));
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!current || !text) return;
+    setSendError("");
+    if (current.telegramAccountId && current.telegramPeerId) {
+      try {
+        const sent = await sendTelegramMessage(
+          current.telegramAccountId,
+          current.telegramPeerId,
+          text,
+        );
+        appendMessage(current.id, {
+          id: String(sent.id),
+          from: "agent",
+          text: sent.text,
+          at: sent.date * 1_000,
+        });
+        setDraft("");
+      } catch (failure) {
+        setSendError(
+          failure instanceof Error
+            ? failure.message
+            : "Impossible d'envoyer le message Telegram.",
+        );
+      }
+      return;
+    }
+    appendMessage(current.id, {
+      id: uid(),
+      from: "agent",
+      text,
+      at: Date.now(),
+    });
+    setDraft("");
+  };
 
   /** Gratuit : média envoyé tel quel. Payant : seul le lien de paiement est envoyé. */
   const sendMedia = () => {
@@ -221,6 +235,9 @@ export default function FilePage() {
             label,
             agentId: conv.assignedTo ?? me?.id ?? "",
             fan: conv.fan,
+            fanProfileUrl: conv.profileUrl,
+            mediaId: msg.mediaId,
+            modelId: conv.modelId,
           },
         ],
       };
@@ -274,7 +291,12 @@ export default function FilePage() {
                   <span className="absolute top-3 bottom-3 left-0 w-0.5 rounded-full bg-primary" />
                 )}
                 <button
-                  onClick={() => setSelected(c.id)}
+                  onClick={() => {
+                    setSelected(c.id);
+                    setTrayOpen(false);
+                    setPicked(undefined);
+                    setSendError("");
+                  }}
                   className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left"
                 >
                   <Avatar name={c.fan} size={42} />
@@ -517,7 +539,7 @@ export default function FilePage() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      void send();
+                      send();
                     }
                   }}
                   rows={1}
@@ -525,7 +547,7 @@ export default function FilePage() {
                   className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
                 />
                 <button
-                  onClick={() => void send()}
+                  onClick={send}
                   disabled={!draft.trim()}
                   aria-label="Envoyer"
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity disabled:opacity-30"
@@ -533,6 +555,11 @@ export default function FilePage() {
                   <SendHorizontal className="h-4 w-4" />
                 </button>
               </div>
+              {sendError && (
+                <p role="alert" className="mt-2 text-sm text-destructive">
+                  {sendError}
+                </p>
+              )}
             </div>
           </>
         ) : (

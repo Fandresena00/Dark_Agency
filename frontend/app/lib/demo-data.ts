@@ -1,24 +1,29 @@
 import type {
   Conversation,
   MediaAsset,
+  Member,
   Message,
   ModelProfile,
+  Payout,
   Sale,
   Script,
   State,
 } from "./crm-types";
+import { PAYOUT_CONFIG, toUsd } from "./payout-config";
+import { computeWallets } from "./wallet";
 
 export const DEMO_ADMIN_ID = "demo-admin";
 const LINA = "demo-agent-1";
 const MAX = "demo-agent-2";
 const SARAH = "demo-agent-3";
 const YANIS = "demo-agent-4";
+const NOE = "demo-va-1";
+const CAMILLE = "demo-manager-1";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const LINK = (id: string) => `https://pay.dark-agency.app/m/${id}`;
-const DEMO_NOW = Date.UTC(2026, 11, 16, 12, 0, 0);
 
 function msg(
   id: string,
@@ -27,7 +32,7 @@ function msg(
   ago: number,
   extra: Partial<Pick<Message, "price" | "mediaId" | "unlocked" | "link">> = {},
 ): Message {
-  return { id, from, text, at: DEMO_NOW - ago, ...extra };
+  return { id, from, text, at: Date.now() - ago, ...extra };
 }
 
 const models: ModelProfile[] = [
@@ -75,7 +80,7 @@ const asset = (
   kind,
   mimeType: kind === "video" ? "video/mp4" : "image/jpeg",
   size,
-  createdAt: DEMO_NOW - daysAgo * DAY,
+  createdAt: Date.now() - daysAgo * DAY,
 });
 
 const media: MediaAsset[] = [
@@ -350,8 +355,31 @@ const scripts: Script[] = [
   },
 ];
 
-/** ~1 an de ventes, générées avec une graine fixe : mêmes courbes à chaque rechargement. */
-function genSales(now = DEMO_NOW): Sale[] {
+const FANS = [
+  "Thomas Berger",
+  "Karim Haddad",
+  "Julien Marchand",
+  "Antoine Lefèvre",
+  "Samir Benali",
+  "Nicolas Perrin",
+  "Hugo Delmas",
+  "Mathieu Garnier",
+  "Léo Martin",
+  "Eliott Roux",
+  "Paul Girard",
+  "Adam Chevalier",
+];
+const slug = (n: string) =>
+  n
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, ".");
+export const fanProfileUrl = (name: string) =>
+  `https://fans.example/@${slug(name)}`;
+
+/** ~1 an de ventes, générées avec une graine fixe : mêmes données à chaque rechargement. */
+function genSales(): Sale[] {
   let seed = 20261216;
   const rnd = () =>
     (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -365,31 +393,19 @@ function genSales(now = DEMO_NOW): Sale[] {
     { v: MAX, w: 1 },
     { v: SARAH, w: 0.8 },
     { v: YANIS, w: 0.55 },
+    { v: NOE, w: 0.45 },
   ];
   const packs: { v: readonly [number, string]; w: number }[] = [
-    { v: [5, "Photo"], w: 30 },
-    { v: [8, "Teasing"], w: 20 },
-    { v: [20, "Vidéo 3min"], w: 15 },
-    { v: [25, "Pack chaud"], w: 12 },
-    { v: [40, "Bundle"], w: 9 },
-    { v: [60, "Custom 10min"], w: 7 },
-    { v: [120, "VIP mois"], w: 5 },
-    { v: [250, "Call privé"], w: 2 },
+    { v: [5, "Photo"] as const, w: 30 },
+    { v: [8, "Teasing"] as const, w: 20 },
+    { v: [20, "Vidéo 3min"] as const, w: 15 },
+    { v: [25, "Pack chaud"] as const, w: 12 },
+    { v: [40, "Bundle"] as const, w: 9 },
+    { v: [60, "Custom 10min"] as const, w: 7 },
+    { v: [120, "VIP mois"] as const, w: 5 },
+    { v: [250, "Call privé"] as const, w: 2 },
   ];
-  const fans = [
-    "Thomas",
-    "Karim",
-    "Julien",
-    "Antoine",
-    "Samir",
-    "Nicolas",
-    "Hugo",
-    "Mathieu",
-    "Léo",
-    "Eliott",
-    "Paul",
-    "Adam",
-  ];
+  const now = Date.now();
   const startToday = new Date(new Date(now).setHours(0, 0, 0, 0)).getTime();
   const out: Sale[] = [];
   let n = 0;
@@ -406,64 +422,148 @@ function genSales(now = DEMO_NOW): Sale[] {
           ? startToday + rnd() * Math.max(MIN, now - startToday - MIN)
           : startToday - day * DAY + rnd() * DAY;
       const [amount, label] = pick(packs);
+      const fan = FANS[Math.floor(rnd() * FANS.length)]!;
+      const asset = media[Math.floor(rnd() * media.length)]!;
       out.push({
         id: `sale-${n++}`,
         at: Math.floor(at),
         amount,
         label,
         agentId: pick(agents),
-        fan: fans[Math.floor(rnd() * fans.length)]!,
+        fan,
+        fanProfileUrl: fanProfileUrl(fan),
+        mediaId: asset.id,
+        modelId: asset.modelId,
       });
     }
   }
   return out;
 }
 
-export function buildDemoState(now = DEMO_NOW): State {
+const members: Member[] = [
+  {
+    id: DEMO_ADMIN_ID,
+    name: "Administrateur Démo",
+    login: "admin@demo.local",
+    role: "admin",
+    active: true,
+    accountRole: "ADMIN",
+  },
+  {
+    id: CAMILLE,
+    name: "Camille",
+    login: "camille@demo.local",
+    role: "admin",
+    active: true,
+    accountRole: "MANAGER",
+    walletAddress: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+    walletCurrency: "USDC",
+  },
+  {
+    id: LINA,
+    name: "Lina",
+    login: "lina@demo.local",
+    role: "agent",
+    active: true,
+    accountRole: "CHATTEUR",
+    walletAddress: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    walletCurrency: "USDC",
+  },
+  {
+    id: MAX,
+    name: "Max",
+    login: "max@demo.local",
+    role: "agent",
+    active: true,
+    accountRole: "CHATTEUR",
+    walletAddress: "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH",
+    walletCurrency: "USDT",
+  },
+  {
+    id: SARAH,
+    name: "Sarah",
+    login: "sarah@demo.local",
+    role: "agent",
+    active: true,
+    accountRole: "CHATTEUR",
+    walletAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    walletCurrency: "USDC",
+  },
+  {
+    id: YANIS,
+    name: "Yanis",
+    login: "yanis@demo.local",
+    role: "agent",
+    active: true,
+    accountRole: "CHATTEUR",
+    walletAddress: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+    walletCurrency: "USDT",
+  },
+  {
+    id: NOE,
+    name: "Noé",
+    login: "noe@demo.local",
+    role: "agent",
+    active: true,
+    accountRole: "VIRTUAL_ASSISTANT",
+    walletAddress: "So11111111111111111111111111111111111111112",
+    walletCurrency: "USDC",
+  },
+];
+
+/** Historique de versements cohérent avec les gains : les semaines anciennes sont déjà retirées. */
+function genPayouts(all: Member[], sales: Sale[]): Payout[] {
+  let seed = 7;
+  const rnd = () =>
+    (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const hash = () =>
+    Array.from(
+      { length: 88 },
+      () => alphabet[Math.floor(rnd() * alphabet.length)],
+    ).join("");
+  const now = Date.now();
+  const out: Payout[] = [];
+  let n = 0;
+  for (const w of computeWallets(all, sales, [], now)) {
+    for (const row of [...w.weeks].reverse()) {
+      if (row.status === "current" || row.dueAt > now - 7 * DAY) continue; // dernière semaine libérée : encore disponible
+      const usd = toUsd(row.salary);
+      if (usd < PAYOUT_CONFIG.minWithdrawalUsd) continue;
+      const pending = w.member.id === MAX && row.dueAt > now - 14 * DAY;
+      if (row.dueAt > now - 14 * DAY && !pending) continue;
+      out.push({
+        id: `payout-${n++}`,
+        memberId: w.member.id,
+        at: row.dueAt + 3 * HOUR,
+        amountEur: row.salary,
+        amountUsd: usd,
+        currency: w.member.walletCurrency ?? "USDC",
+        network: "Solana",
+        address: w.member.walletAddress ?? "",
+        status: pending ? "pending" : "paid",
+        ...(pending ? {} : { txHash: hash() }),
+      });
+    }
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+export function buildDemoState(): State {
+  const sales = genSales();
   return {
-    members: [
-      {
-        id: DEMO_ADMIN_ID,
-        name: "Administrateur Démo",
-        login: "admin@demo.local",
-        role: "admin",
-        active: true,
-      },
-      {
-        id: LINA,
-        name: "Lina",
-        login: "lina@demo.local",
-        role: "agent",
-        active: true,
-      },
-      {
-        id: MAX,
-        name: "Max",
-        login: "max@demo.local",
-        role: "agent",
-        active: true,
-      },
-      {
-        id: SARAH,
-        name: "Sarah",
-        login: "sarah@demo.local",
-        role: "agent",
-        active: true,
-      },
-      {
-        id: YANIS,
-        name: "Yanis",
-        login: "yanis@demo.local",
-        role: "agent",
-        active: true,
-      },
-    ],
+    members,
     pendingMembers: [],
     models,
     media,
-    conversations,
+    conversations: conversations.map((c) => ({
+      ...c,
+      profileUrl: fanProfileUrl(c.fan),
+    })),
     scripts,
-    sales: genSales(now),
+    sales,
+    payouts: genPayouts(members, sales),
+    invoices: [],
     activeModelId: "model-1",
   };
 }
