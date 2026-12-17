@@ -21,6 +21,7 @@ export function SolanaWalletPanel({
   editable,
   savedAddress,
   savedCurrency,
+  savedAutoWithdraw,
   nextPaymentAt,
   onSave,
   onWithdraw,
@@ -29,16 +30,23 @@ export function SolanaWalletPanel({
   editable: boolean;
   savedAddress?: string | undefined;
   savedCurrency?: Currency | undefined;
+  savedAutoWithdraw?: boolean | undefined;
   nextPaymentAt: number;
-  onSave: (address: string, currency: Currency) => void;
-  onWithdraw: (amountUsd: number, currency: Currency) => void;
+  onSave: (
+    address: string,
+    currency: Currency,
+    autoWithdraw?: boolean,
+  ) => Promise<void>;
+  onWithdraw: (amountUsd: number, currency: Currency) => Promise<void>;
 }) {
   const min = PAYOUT_CONFIG.minWithdrawalUsd;
   const [currency, setCurrency] = useState<Currency>(savedCurrency ?? "USDC");
   const [address, setAddress] = useState(savedAddress ?? "");
   const [amount, setAmount] = useState("");
-  const [auto, setAuto] = useState(false);
+  const [auto, setAuto] = useState(savedAutoWithdraw ?? false);
   const [done, setDone] = useState<"saved" | "withdrawn">();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const trimmed = address.trim();
   const addressValid = SOLANA_ADDRESS.test(trimmed);
@@ -129,13 +137,25 @@ export function SolanaWalletPanel({
         {editable && (
           <Button
             className="h-11"
-            disabled={!addressValid || !dirty}
-            onClick={() => {
-              onSave(trimmed, currency);
-              setDone("saved");
+            disabled={!addressValid || !dirty || saving}
+            onClick={async () => {
+              setSaving(true);
+              setError("");
+              try {
+                await onSave(trimmed, currency, auto);
+                setDone("saved");
+              } catch (failure) {
+                setError(
+                  failure instanceof Error
+                    ? failure.message
+                    : "Enregistrement impossible.",
+                );
+              } finally {
+                setSaving(false);
+              }
             }}
           >
-            Enregistrer
+            {saving ? "Enregistrement…" : "Enregistrer"}
           </Button>
         )}
       </div>
@@ -160,6 +180,11 @@ export function SolanaWalletPanel({
               ? "Les versements partent vers cette adresse."
               : "Aucune adresse enregistrée."}
       </p>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
 
       <div className="mt-6 border-t pt-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -192,12 +217,24 @@ export function SolanaWalletPanel({
             </div>
             <Button
               className="h-11"
-              disabled={blocker !== null}
               title={blocker ?? undefined}
-              onClick={() => {
-                onWithdraw(Math.round(requested * 100) / 100, currency);
-                setAmount("");
-                setDone("withdrawn");
+              disabled={blocker !== null || saving}
+              onClick={async () => {
+                setSaving(true);
+                setError("");
+                try {
+                  await onWithdraw(Math.round(requested * 100) / 100, currency);
+                  setAmount("");
+                  setDone("withdrawn");
+                } catch (failure) {
+                  setError(
+                    failure instanceof Error
+                      ? failure.message
+                      : "Demande de retrait impossible.",
+                  );
+                } finally {
+                  setSaving(false);
+                }
               }}
             >
               <ArrowUpRight />
@@ -242,8 +279,23 @@ export function SolanaWalletPanel({
         <Switch
           id="solana-auto"
           checked={auto}
-          onCheckedChange={setAuto}
-          disabled={!editable || !savedAddress}
+          onCheckedChange={async (checked) => {
+            setSaving(true);
+            setError("");
+            try {
+              await onSave(trimmed, currency, checked);
+              setAuto(checked);
+            } catch (failure) {
+              setError(
+                failure instanceof Error
+                  ? failure.message
+                  : "Modification impossible.",
+              );
+            } finally {
+              setSaving(false);
+            }
+          }}
+          disabled={!editable || !savedAddress || saving}
           aria-describedby="solana-auto-description"
         />
       </div>

@@ -17,12 +17,13 @@ import { StringSession } from 'teleproto/sessions';
 import { Api } from 'teleproto/tl';
 import type { Prisma } from '../generated/prisma/client.js';
 import { UserRole } from '../generated/prisma/enums.js';
+import { JobsService } from '../jobs/jobs.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const MAX_QUEUE_ENTRIES = 20;
 const MAX_PINNED_QUEUE_ENTRIES = 5;
 const QUEUE_IDLE_MS = 30 * 60_000;
-const QUEUE_CLEANUP_INTERVAL_MS = 60_000;
+const QUEUE_CLEANUP_JOB = 'telegram.queue-cleanup';
 
 interface PendingLogin {
   addedById: string;
@@ -39,24 +40,24 @@ interface PendingLogin {
 export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly pendingLogins = new Map<string, PendingLogin>();
   private readonly clients = new Map<string, TelegramClient>();
+  private readonly peers = new Map<
+    string,
+    Map<string, NonNullable<Parameters<TelegramClient['getMessages']>[0]>>
+  >();
   private readonly logger = new Logger(TelegramService.name);
-  private cleanupTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly jobs: JobsService,
   ) {}
 
-  onModuleInit() {
-    void this.pruneExpiredQueueEntries().catch((error: unknown) =>
-      this.logger.error('Initial Telegram queue cleanup failed.', error),
-    );
-    this.cleanupTimer = setInterval(() => {
-      void this.pruneExpiredQueueEntries().catch((error: unknown) =>
-        this.logger.error('Telegram queue cleanup failed.', error),
-      );
-    }, QUEUE_CLEANUP_INTERVAL_MS);
-    this.cleanupTimer.unref();
+  async onModuleInit() {
+    await this.jobs.registerWorker(QUEUE_CLEANUP_JOB, async () => {
+      await this.pruneExpiredQueueEntries();
+    });
+    await this.jobs.schedule(QUEUE_CLEANUP_JOB, '* * * * *', {});
+    await this.pruneExpiredQueueEntries();
   }
 
   async listAccounts(userId: string, role: UserRole) {
@@ -423,7 +424,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     beforeId?: number,
   ) {
     const client = await this.getClient(socialMediaId, userId, role);
-    const peer = await this.resolvePeer(client, peerId);
+    const peer = await this.resolvePeer(socialMediaId, client, peerId);
     const messages = await client.getMessages(peer, {
       limit: Math.min(100, Math.max(1, requestedLimit)),
       offsetId: beforeId ?? 0,
@@ -451,7 +452,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     messageId: number,
   ) {
     const client = await this.getClient(socialMediaId, userId, role);
-    const peer = await this.resolvePeer(client, peerId);
+    const peer = await this.resolvePeer(socialMediaId, client, peerId);
     const [message] = await client.getMessages(peer, { ids: messageId });
     if (!message?.media) {
       throw new BadRequestException('Ce message ne contient aucun média.');
@@ -478,7 +479,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     text: string,
   ) {
     const client = await this.getClient(socialMediaId, userId, role);
-    const peer = await this.resolvePeer(client, peerId);
+    const peer = await this.resolvePeer(socialMediaId, client, peerId);
     const message = await client.sendMessage(peer, { message: text });
     await this.touchQueueActivity(userId, socialMediaId, peerId);
     return {
@@ -587,13 +588,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await client.connect();
     }
     this.clients.delete(socialMediaId);
+    this.peers.delete(socialMediaId);
     if (client) await client.logOut().catch(() => client.disconnect());
     await this.prisma.socialMedia.delete({ where: { id: socialMediaId } });
     return { disconnected: true, socialMediaId };
   }
 
   async onModuleDestroy() {
-    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
     for (const pendingUserId of this.pendingLogins.keys()) {
       await this.clearPending(pendingUserId);
     }
@@ -603,6 +604,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       ),
     );
     this.clients.clear();
+    this.peers.clear();
   }
 
   private queueExpiryCutoff() {
@@ -838,11 +840,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       throw new ForbiddenException('Accès à ce compte social refusé.');
   }
 
-  private async resolvePeer(client: TelegramClient, peerId: string) {
+  private async resolvePeer(
+    socialMediaId: string,
+    client: TelegramClient,
+    peerId: string,
+  ) {
+    const cached = this.peers.get(socialMediaId)?.get(peerId);
+    if (cached) return cached;
     const dialogs = await client.getDialogs({ limit: 200 });
     const dialog = dialogs.find((item) => item.id?.toString() === peerId);
-    if (dialog?.entity) return dialog.entity;
-    return client.getEntity(peerId);
+    const resolved = dialog?.entity ?? (await client.getEntity(peerId));
+    const entity = Array.isArray(resolved) ? resolved[0] : resolved;
+    if (!entity)
+      throw new BadRequestException('Conversation Telegram introuvable.');
+    const accountPeers = this.peers.get(socialMediaId) ?? new Map();
+    accountPeers.set(peerId, entity);
+    this.peers.set(socialMediaId, accountPeers);
+    return entity;
   }
 
   private createClient(session: StringSession) {

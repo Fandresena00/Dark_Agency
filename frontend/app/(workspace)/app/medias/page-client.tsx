@@ -3,8 +3,14 @@
 import { MediaAssetView } from "@/components/MediaAssetView";
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
+import {
+  createCreatorModel,
+  deleteWorkspaceMedia,
+  uploadWorkspaceMedia,
+  type CreatorModelInput,
+} from "@/lib/auth";
 import { Avatar } from "@/lib/crm-parts";
-import { uid, useCrm, type MediaAsset } from "@/lib/crm-store";
+import { useCrm, type MediaAsset } from "@/lib/crm-store";
 import { formatSize } from "@/lib/media";
 import { cn } from "@/lib/utils";
 import { Film, ImageIcon, Plus, Search, Trash2, Upload, X } from "lucide-react";
@@ -24,6 +30,8 @@ export default function MediasPage() {
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState<"upload" | "model" | null>(null);
   const [uploadModel, setUploadModel] = useState("");
+  const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -57,34 +65,54 @@ export default function MediasPage() {
     },
   ].filter((s) => s.items.length > 0);
 
-  const onFiles = (files: FileList | null) => {
+  const onFiles = async (files: FileList | null) => {
     const target = uploadModel || (modelId !== "all" ? modelId : models[0]?.id);
     if (!files || !target) return;
-    const assets: MediaAsset[] = Array.from(files)
-      .filter((f) => /^(image|video)\//.test(f.type))
-      .map((f) => ({
-        id: uid(),
-        modelId: target,
-        name: f.name.replace(/\.[^.]+$/, ""),
-        kind: f.type.startsWith("video") ? "video" : "image",
-        mimeType: f.type,
-        size: f.size,
-        createdAt: Date.now(),
-        url: URL.createObjectURL(f),
+    setUploading(true);
+    setError("");
+    try {
+      const uploaded = await Promise.all(
+        Array.from(files)
+          .filter((file) => /^(image|video)\//.test(file.type))
+          .map((file) => uploadWorkspaceMedia(target, file)),
+      );
+      set((current) => ({
+        ...current,
+        media: [...uploaded, ...current.media],
       }));
-    if (!assets.length) return;
-    set((s) => ({ ...s, media: [...assets, ...s.media] }));
-    setPanel(null);
+      setPanel(null);
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Import impossible.",
+      );
+    } finally {
+      setUploading(false);
+    }
   };
 
-  const addModel = (e: FormEvent) => {
+  const addModel = async (e: FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    const id = uid();
-    set((s) => ({
-      ...s,
-      models: [...s.models, { id, ...form, name: form.name.trim() }],
-    }));
+    const input: CreatorModelInput = {
+      name: form.name.trim(),
+      description: form.description,
+      languages: form.languages,
+      availability: form.availability,
+      notes: form.notes,
+    };
+    try {
+      const created = await createCreatorModel(input);
+      set((current) => ({ ...current, models: [...current.models, created] }));
+      setModelId(created.id);
+      setError("");
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Création du modèle impossible.",
+      );
+      return;
+    }
     setForm({
       name: "",
       description: "",
@@ -92,12 +120,23 @@ export default function MediasPage() {
       availability: "",
       notes: "",
     });
-    setModelId(id);
     setPanel(null);
   };
 
-  const removeAsset = (id: string) =>
-    set((s) => ({ ...s, media: s.media.filter((a) => a.id !== id) }));
+  const removeAsset = async (id: string) => {
+    setError("");
+    try {
+      await deleteWorkspaceMedia(id);
+      set((current) => ({
+        ...current,
+        media: current.media.filter((asset) => asset.id !== id),
+      }));
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Suppression impossible.",
+      );
+    }
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -130,6 +169,12 @@ export default function MediasPage() {
         )}
       </PageHead>
 
+      {error && (
+        <p role="alert" className="border-b px-8 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
       {panel === "upload" && (
         <div className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-card/40 px-8 py-4 animate-in fade-in slide-in-from-top-1 duration-200">
           <label
@@ -158,11 +203,17 @@ export default function MediasPage() {
               accept="image/*,video/*"
               multiple
               className="sr-only"
-              onChange={(e) => onFiles(e.target.files)}
+              disabled={uploading}
+              onChange={(e) => {
+                void onFiles(e.target.files);
+                e.currentTarget.value = "";
+              }}
             />
           </label>
           <p className="text-xs text-muted-foreground">
-            Aperçu local pour la démo : le stockage réel reste à brancher.
+            {uploading
+              ? "Import des fichiers…"
+              : "Fichiers enregistrés dans la bibliothèque de l’agence."}
           </p>
           <button
             onClick={() => setPanel(null)}
@@ -355,7 +406,7 @@ export default function MediasPage() {
                         </span>
                         {isAdmin && (
                           <button
-                            onClick={() => removeAsset(a.id)}
+                            onClick={() => void removeAsset(a.id)}
                             aria-label={`Supprimer ${a.name}`}
                             className="absolute top-2 right-2 hidden h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-colors group-hover:flex hover:bg-destructive focus-visible:flex"
                           >

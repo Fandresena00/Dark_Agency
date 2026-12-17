@@ -178,6 +178,25 @@ export default function FilePage() {
       ),
     }));
 
+  const replaceMessage = (
+    conversationId: string,
+    id: string,
+    message?: Message,
+  ) =>
+    set((state) => ({
+      ...state,
+      conversations: state.conversations.map((conversation) =>
+        conversation.id !== conversationId
+          ? conversation
+          : {
+              ...conversation,
+              messages: conversation.messages.flatMap((item) =>
+                item.id !== id ? [item] : message ? [message] : [],
+              ),
+            },
+      ),
+    }));
+
   const send = async () => {
     const text = draft.trim();
     if (
@@ -190,6 +209,14 @@ export default function FilePage() {
     sendLock.current = true;
     setSending(true);
     setSendError("");
+    const optimisticId = `pending:${crypto.randomUUID()}`;
+    appendMessage(current.id, {
+      id: optimisticId,
+      from: "agent",
+      text,
+      at: Date.now(),
+    });
+    setDraft("");
     try {
       if (current.telegramAccountId && current.telegramPeerId) {
         const sent = await sendTelegramMessage(
@@ -197,23 +224,23 @@ export default function FilePage() {
           current.telegramPeerId,
           text,
         );
-        appendMessage(current.id, {
+        replaceMessage(current.id, optimisticId, {
           id: String(sent.id),
           from: "agent",
           text: sent.text,
           at: sent.date * 1_000,
         });
-        setDraft("");
         return;
       }
-      appendMessage(current.id, {
+      replaceMessage(current.id, optimisticId, {
         id: uid(),
         from: "agent",
         text,
         at: Date.now(),
       });
-      setDraft("");
     } catch (failure) {
+      replaceMessage(current.id, optimisticId);
+      setDraft(text);
       setSendError(
         failure instanceof Error
           ? failure.message
@@ -498,10 +525,7 @@ export default function FilePage() {
                   Chargement des anciens messages…
                 </p>
               )}
-              <MessageThread
-                messages={current.messages}
-                media={media}
-              />
+              <MessageThread messages={current.messages} media={media} />
               {loading && (
                 <p
                   className="mt-3 text-center text-sm text-muted-foreground"

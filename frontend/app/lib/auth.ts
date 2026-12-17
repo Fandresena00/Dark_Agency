@@ -20,6 +20,88 @@ export type ManagedUser = {
   createdAt: string;
 };
 
+export type WorkspaceTeamMember = Pick<
+  ManagedUser,
+  "id" | "username" | "name" | "role" | "isActive"
+> & {
+  walletAddress: string | null;
+  walletCurrency: "USDC" | "USDT";
+  autoWithdraw: boolean;
+};
+
+export type WorkspaceScript = {
+  id: string;
+  title: string;
+  text: string;
+  ownerId: string;
+  scope: "GLOBAL" | "PERSONAL";
+};
+
+export type WorkspaceShift = {
+  id: string;
+  date: string;
+  position: "CHATTEUR" | "VIRTUAL_ASSISTANT";
+  start: string;
+  end: string;
+  userId: string;
+  user: Pick<WorkspaceTeamMember, "id" | "name" | "username">;
+};
+
+export type WorkspaceSale = {
+  id: string;
+  at: number;
+  amount: number;
+  label: string;
+  agentId: string;
+  agentName: string;
+  agentUsername: string;
+  agentRole: "CHATTEUR" | "VIRTUAL_ASSISTANT";
+  fan: string;
+  fanProfileUrl?: string | null;
+  mediaId?: string | null;
+  modelId?: string | null;
+};
+
+export type WorkspacePayout = {
+  id: string;
+  memberId: string;
+  at: number;
+  amountEur: number;
+  amountUsd: number;
+  currency: "USDC" | "USDT";
+  network: "Solana";
+  address: string;
+  status: "pending" | "paid" | "failed";
+  txHash?: string | null;
+};
+
+export type WorkspaceInvoice = {
+  id: string;
+  number: string;
+  memberId: string;
+  memberName: string;
+  memberLogin: string;
+  at: number;
+  periodStart: number;
+  periodEnd: number;
+  lines: { label: string; amountEur: number }[];
+  totalEur: number;
+  totalUsd: number;
+  currency: "USDC" | "USDT";
+  address?: string | null;
+};
+
+export type WorkspaceMedia = {
+  id: string;
+  modelId: string;
+  name: string;
+  kind: "image" | "video";
+  mimeType: string;
+  size: number;
+  createdAt: number;
+  url: string;
+};
+
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"
 ).replace(/\/$/, "");
@@ -330,6 +412,160 @@ export function getUsers() {
   return request<ManagedUser[]>("/users?page=1&limit=100");
 }
 
+export function getWorkspaceTeam() {
+  return request<WorkspaceTeamMember[]>("/workspace/team");
+}
+
+export function getWorkspaceWallet() {
+  return request<{
+    walletAddress: string | null;
+    walletCurrency: "USDC" | "USDT";
+    autoWithdraw: boolean;
+  }>("/workspace/wallet");
+}
+
+export function updateWorkspaceWallet(input: {
+  address: string;
+  currency: "USDC" | "USDT";
+  autoWithdraw?: boolean;
+}) {
+  return request<{
+    walletAddress: string | null;
+    walletCurrency: "USDC" | "USDT";
+    autoWithdraw: boolean;
+  }>("/workspace/wallet", { method: "PATCH", body: JSON.stringify(input) });
+}
+
+export function getWorkspacePayouts() {
+  return request<WorkspacePayout[]>("/workspace/payouts");
+}
+
+export function createWorkspacePayout(input: {
+  amountUsd: number;
+  currency: "USDC" | "USDT";
+}) {
+  return request<WorkspacePayout>("/workspace/payouts", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getWorkspaceInvoices() {
+  return request<WorkspaceInvoice[]>("/workspace/invoices");
+}
+
+export function createWorkspaceInvoice(input: {
+  memberId: string;
+  periodStart: number;
+}) {
+  return request<WorkspaceInvoice>("/workspace/invoices", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getWorkspaceMedia() {
+  return request<WorkspaceMedia[]>("/workspace/media");
+}
+
+export async function uploadWorkspaceMedia(modelId: string, file: File) {
+  const form = new FormData();
+  form.set("modelId", modelId);
+  form.set("file", file);
+  const response = await fetch(`${API_URL}/workspace/media`, {
+    method: "POST",
+    body: form,
+    credentials: "include",
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      message?: string | string[];
+    } | null;
+    const message = Array.isArray(body?.message)
+      ? body.message.join(" ")
+      : body?.message;
+    throw new Error(message || "Impossible d’importer ce média.");
+  }
+  return response.json() as Promise<WorkspaceMedia>;
+}
+
+export function deleteWorkspaceMedia(id: string) {
+  return request<{ deleted: boolean; id: string }>(`/workspace/media/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function getWorkspaceScripts() {
+  return request<WorkspaceScript[]>("/workspace/scripts");
+}
+
+export function createWorkspaceScript(input: {
+  title: string;
+  text: string;
+  scope: "GLOBAL" | "PERSONAL";
+}) {
+  return request<WorkspaceScript>("/workspace/scripts", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteWorkspaceScript(id: string) {
+  return request<{ deleted: boolean; id: string }>(`/workspace/scripts/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function getWorkspaceShifts(from: string, to: string) {
+  return request<WorkspaceShift[]>(
+    `/workspace/shifts?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+  ).then((shifts) =>
+    shifts.map((shift) => ({ ...shift, date: shift.date.slice(0, 10) })),
+  );
+}
+
+export function createWorkspaceShift(input: {
+  userId: string;
+  date: string;
+  position: WorkspaceShift["position"];
+  start: string;
+  end: string;
+}) {
+  return request<WorkspaceShift>("/workspace/shifts", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteWorkspaceShift(id: string) {
+  return request<{ deleted: boolean; id: string }>(`/workspace/shifts/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function getWorkspaceSales(from?: string, to?: string) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const suffix = params.size ? `?${params.toString()}` : "";
+  return request<WorkspaceSale[]>(`/workspace/sales${suffix}`);
+}
+
+export function createWorkspaceSale(
+  input: Pick<WorkspaceSale, "at" | "amount" | "label" | "fan"> & {
+    fanProfileUrl?: string;
+    modelId?: string;
+    mediaId?: string;
+    userId?: string;
+  },
+) {
+  return request<WorkspaceSale>("/workspace/sales", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export function createUser(input: {
   username: string;
   email?: string;
@@ -357,6 +593,12 @@ export function updateUserStatus(id: string, isActive: boolean) {
   return request<ManagedUser>(`/users/${id}/status`, {
     method: "PATCH",
     body: JSON.stringify({ isActive }),
+  });
+}
+
+export function deleteUser(id: string) {
+  return request<{ deleted: boolean; id: string }>(`/users/${id}`, {
+    method: "DELETE",
   });
 }
 

@@ -2,15 +2,15 @@
 
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
-import { Avatar, eur } from "@/lib/crm-parts";
-import { uid, useCrm, type Invoice } from "@/lib/crm-store";
-import { invoiceNumber, openInvoice } from "@/lib/invoice";
 import {
-  PAYOUT_CONFIG,
-  PAY_ROLE_LABEL,
-  toEur,
-  toUsd,
-} from "@/lib/payout-config";
+  createWorkspaceInvoice,
+  createWorkspacePayout,
+  updateWorkspaceWallet,
+} from "@/lib/auth";
+import { Avatar, eur } from "@/lib/crm-parts";
+import { useCrm } from "@/lib/crm-store";
+import { openInvoice } from "@/lib/invoice";
+import { PAYOUT_CONFIG, PAY_ROLE_LABEL, toUsd } from "@/lib/payout-config";
 import { cn } from "@/lib/utils";
 import { computeWallets, walletDate, type WeekRow } from "@/lib/wallet";
 import { CalendarClock, FileText, Wallet } from "lucide-react";
@@ -26,8 +26,6 @@ const long = {
   year: "numeric",
 } as const;
 const short = { day: "numeric", month: "short" } as const;
-const timestamp = () => Date.now();
-
 const WEEK_STATUS = {
   current: {
     label: "En cours",
@@ -89,80 +87,55 @@ export default function PortefeuillePage() {
   const weeks = showAllWeeks ? wallet.weeks : wallet.weeks.slice(0, 8);
   const payoutRows = showAllPayouts ? myPayouts : myPayouts.slice(0, 6);
 
-  const saveAddress = (address: string, currency: "USDC" | "USDT") =>
-    set((s) => ({
-      ...s,
-      members: s.members.map((m) =>
-        m.id === member.id
-          ? { ...m, walletAddress: address, walletCurrency: currency }
-          : m,
+  const saveAddress = async (
+    address: string,
+    currency: "USDC" | "USDT",
+    autoWithdraw?: boolean,
+  ) => {
+    const saved = await updateWorkspaceWallet({
+      address,
+      currency,
+      autoWithdraw: autoWithdraw ?? member.autoWithdraw ?? false,
+    });
+    set((state) => ({
+      ...state,
+      members: state.members.map((item) =>
+        item.id === member.id
+          ? {
+              ...item,
+              walletAddress: saved.walletAddress ?? undefined,
+              walletCurrency: saved.walletCurrency,
+              autoWithdraw: saved.autoWithdraw,
+            }
+          : item,
       ),
     }));
+  };
 
-  const withdraw = (amountUsd: number, currency: "USDC" | "USDT") =>
-    set((s) => ({
-      ...s,
+  const withdraw = async (amountUsd: number, currency: "USDC" | "USDT") => {
+    const payout = await createWorkspacePayout({ amountUsd, currency });
+    set((state) => ({
+      ...state,
       payouts: [
-        {
-          id: uid(),
-          memberId: member.id,
-          at: Date.now(),
-          amountEur: Math.min(wallet.available, toEur(amountUsd)),
-          amountUsd,
-          currency,
-          network: "Solana",
-          address: member.walletAddress ?? "",
-          status: "pending",
-        },
-        ...s.payouts,
+        { ...payout, txHash: payout.txHash ?? undefined },
+        ...state.payouts,
       ],
     }));
+  };
 
   /** Crée la facture d'une semaine terminée (ou rouvre celle qui existe déjà). */
-  const openWeekInvoice = (row: WeekRow) => {
+  const openWeekInvoice = async (row: WeekRow) => {
     const existing = invoices.find(
       (i) => i.memberId === member.id && i.periodStart === row.start,
     );
     if (existing) return openInvoice(existing);
-    const lines: Invoice["lines"] =
-      wallet.payRole === "MANAGER"
-        ? [
-            {
-              label: `Commission manager ${row.rate} % sur le chiffre d'affaires de l'agence (${eur(row.sales)})`,
-              amountEur: row.commission,
-            },
-          ]
-        : [
-            {
-              label: `Commission ${row.rate} % sur ${eur(row.sales)} de ventes (${row.count} vente${row.count > 1 ? "s" : ""})`,
-              amountEur: row.commission,
-            },
-            ...(row.bonus > 0
-              ? [
-                  {
-                    label: `Bonus podium (${row.rank}${row.rank === 1 ? "er" : "e"}) ${row.bonusRate} % du chiffre d'affaires de l'agence`,
-                    amountEur: row.bonus,
-                  },
-                ]
-              : []),
-          ];
-    const invoice: Invoice = {
-      id: uid(),
-      number: invoiceNumber(invoices.length, timestamp()),
+    const invoice = await createWorkspaceInvoice({
       memberId: member.id,
-      memberName: member.name,
-      memberLogin: member.login,
-      at: timestamp(),
       periodStart: row.start,
-      periodEnd: row.dueAt,
-      lines,
-      totalEur: row.salary,
-      totalUsd: toUsd(row.salary),
-      currency: member.walletCurrency ?? "USDC",
-      address: member.walletAddress,
-    };
-    set((s) => ({ ...s, invoices: [invoice, ...s.invoices] }));
-    openInvoice(invoice);
+    });
+    const savedInvoice = { ...invoice, address: invoice.address ?? undefined };
+    set((state) => ({ ...state, invoices: [savedInvoice, ...state.invoices] }));
+    openInvoice(savedInvoice);
   };
 
   return (
@@ -283,6 +256,7 @@ export default function PortefeuillePage() {
             editable={isOwn}
             savedAddress={member.walletAddress}
             savedCurrency={member.walletCurrency}
+            savedAutoWithdraw={member.autoWithdraw}
             nextPaymentAt={wallet.nextPaymentAt}
             onSave={saveAddress}
             onWithdraw={withdraw}

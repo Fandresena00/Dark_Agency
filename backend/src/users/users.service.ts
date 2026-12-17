@@ -155,6 +155,28 @@ export class UsersService {
     return { temporaryPassword, expiresAt };
   }
 
+  async remove(id: string, actorId: string, actorRole: UserRole) {
+    if (id === actorId) {
+      throw new ForbiddenException('Vous ne pouvez pas supprimer votre compte');
+    }
+    const target = await this.prisma.user.findUnique({ where: { id } });
+    if (!target) throw new NotFoundException('Utilisateur introuvable');
+    if (target.role === UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Le super-admin est protégé');
+    }
+    this.assertTargetManageable(target.role, actorRole);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.socialMedia.updateMany({
+        where: { addedById: id },
+        data: { addedById: actorId },
+      });
+      await tx.passwordReset.deleteMany({ where: { initiatedBy: id } });
+      await tx.user.delete({ where: { id } });
+    });
+    return { deleted: true, id };
+  }
+
   async updatePermissions(id: string, permissionIds: string[]) {
     const target = await this.prisma.user.findUnique({ where: { id } });
     if (!target) throw new NotFoundException('Utilisateur introuvable');

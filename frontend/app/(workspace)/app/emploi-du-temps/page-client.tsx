@@ -3,23 +3,21 @@
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  createWorkspaceShift,
+  deleteWorkspaceShift,
+  getWorkspaceShifts,
+  getWorkspaceTeam,
+  type WorkspaceShift,
+  type WorkspaceTeamMember,
+} from "@/lib/auth";
 import { useCrm } from "@/lib/crm-store";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
-type Shift = {
-  id: string;
-  date: string;
-  person: string;
-  position: "CHATTEUR" | "MANAGER" | "VIRTUAL_ASSISTANT";
-  start: string;
-  end: string;
-};
-
-const STORAGE_KEY = "dark-agency-schedule-v1";
+type Shift = WorkspaceShift;
 const POSITIONS: Array<[Shift["position"], string]> = [
   ["CHATTEUR", "Chatteur"],
-  ["MANAGER", "Manager"],
   ["VIRTUAL_ASSISTANT", "VA"],
 ];
 
@@ -43,26 +41,15 @@ function shiftDate(week: Date, amount: number) {
   return next;
 }
 
-function isShift(value: unknown): value is Shift {
-  if (!value || typeof value !== "object") return false;
-  const shift = value as Partial<Shift>;
-  return (
-    typeof shift.id === "string" &&
-    typeof shift.date === "string" &&
-    typeof shift.person === "string" &&
-    typeof shift.start === "string" &&
-    typeof shift.end === "string" &&
-    POSITIONS.some(([position]) => position === shift.position)
-  );
-}
-
 export default function EmploiDuTempsPage() {
   const { authRole, authLoading } = useCrm();
   const [week, setWeek] = useState(() => mondayOf(new Date()));
   const [shifts, setShifts] = useState<Shift[]>([]);
-  const [ready, setReady] = useState(false);
+  const [members, setMembers] = useState<WorkspaceTeamMember[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [date, setDate] = useState(() => dateKey(mondayOf(new Date())));
-  const [person, setPerson] = useState("");
+  const [userId, setUserId] = useState("");
   const [position, setPosition] = useState<Shift["position"]>("CHATTEUR");
   const [start, setStart] = useState("09:00");
   const [end, setEnd] = useState("17:00");
@@ -70,27 +57,37 @@ export default function EmploiDuTempsPage() {
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve()
-      .then(() => {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (!saved) return;
-        const parsed: unknown = JSON.parse(saved);
-        if (Array.isArray(parsed) && active) setShifts(parsed.filter(isShift));
+    const from = dateKey(week);
+    const to = dateKey(shiftDate(week, 6));
+    void Promise.all([getWorkspaceShifts(from, to), getWorkspaceTeam()])
+      .then(([nextShifts, nextMembers]) => {
+        if (!active) return;
+        setShifts(nextShifts);
+        const team = nextMembers.filter((member) =>
+          ["CHATTEUR", "VIRTUAL_ASSISTANT"].includes(member.role),
+        );
+        setMembers(team);
+        setUserId((current) =>
+          team.some((member) => member.id === current)
+            ? current
+            : (team.find((member) => member.role === "CHATTEUR")?.id ?? ""),
+        );
       })
-      .catch(() => {
-        if (active) setError("Le planning enregistré n’a pas pu être lu.");
+      .catch((failure: unknown) => {
+        if (active)
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : "Impossible de charger le planning.",
+          );
       })
       .finally(() => {
-        if (active) setReady(true);
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
-
-  useEffect(() => {
-    if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(shifts));
-  }, [ready, shifts]);
+  }, [week]);
 
   if (authLoading) return null;
   if (
@@ -130,29 +127,52 @@ export default function EmploiDuTempsPage() {
     year: "numeric",
   }).format(weekEnd);
 
-  function addShift(event: FormEvent<HTMLFormElement>) {
+  function changeWeek(amount: number) {
+    setLoading(true);
+    setError("");
+    setWeek((current) => shiftDate(current, amount));
+  }
+
+  async function addShift(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (end <= start) {
+    if (!userId || end <= start) {
       setError("L’heure de fin doit être après l’heure de début.");
       return;
     }
-    setShifts((current) => [
-      ...current,
-      {
-        id: crypto.randomUUID(),
+    setSaving(true);
+    try {
+      const created = await createWorkspaceShift({
+        userId,
         date,
-        person: person.trim(),
         position,
         start,
         end,
-      },
-    ]);
-    setPerson("");
+      });
+      setShifts((current) => [...current, created]);
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Création du créneau impossible.",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
-  function removeShift(id: string) {
-    setShifts((current) => current.filter((shift) => shift.id !== id));
+  async function removeShift(id: string) {
+    setError("");
+    try {
+      await deleteWorkspaceShift(id);
+      setShifts((current) => current.filter((shift) => shift.id !== id));
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Suppression du créneau impossible.",
+      );
+    }
   }
 
   return (
@@ -178,7 +198,7 @@ export default function EmploiDuTempsPage() {
               variant="outline"
               size="icon"
               aria-label="Semaine précédente"
-              onClick={() => setWeek((current) => shiftDate(current, -7))}
+              onClick={() => changeWeek(-7)}
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -187,6 +207,8 @@ export default function EmploiDuTempsPage() {
               variant="outline"
               onClick={() => {
                 const current = mondayOf(new Date());
+                setLoading(true);
+                setError("");
                 setWeek(current);
                 setDate(dateKey(current));
               }}
@@ -198,7 +220,7 @@ export default function EmploiDuTempsPage() {
               variant="outline"
               size="icon"
               aria-label="Semaine suivante"
-              onClick={() => setWeek((current) => shiftDate(current, 7))}
+              onClick={() => changeWeek(7)}
             >
               <ChevronRight className="h-4 w-4" />
             </Button>
@@ -215,21 +237,35 @@ export default function EmploiDuTempsPage() {
           >
             <label className="space-y-1.5 text-sm">
               <span>Collaborateur</span>
-              <Input
+              <select
                 required
-                value={person}
-                onChange={(event) => setPerson(event.target.value)}
-                placeholder="Nom du collaborateur"
-              />
+                value={userId}
+                onChange={(event) => setUserId(event.target.value)}
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">Sélectionner un membre</option>
+                {members
+                  .filter((member) => member.role === position)
+                  .map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name || member.username}
+                    </option>
+                  ))}
+              </select>
             </label>
             <label className="space-y-1.5 text-sm">
               <span>Poste</span>
               <select
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={position}
-                onChange={(event) =>
-                  setPosition(event.target.value as Shift["position"])
-                }
+                onChange={(event) => {
+                  const nextPosition = event.target.value as Shift["position"];
+                  setPosition(nextPosition);
+                  setUserId(
+                    members.find((member) => member.role === nextPosition)
+                      ?.id ?? "",
+                  );
+                }}
               >
                 {POSITIONS.map(([value, label]) => (
                   <option key={value} value={value}>
@@ -268,8 +304,12 @@ export default function EmploiDuTempsPage() {
               </label>
             </div>
             <div className="flex items-end">
-              <Button className="w-full" type="submit">
-                Ajouter
+              <Button
+                className="w-full"
+                type="submit"
+                disabled={saving || !userId}
+              >
+                {saving ? "Enregistrement…" : "Ajouter"}
               </Button>
             </div>
           </form>
@@ -278,10 +318,6 @@ export default function EmploiDuTempsPage() {
               {error}
             </p>
           )}
-          <p className="mt-3 text-xs text-muted-foreground">
-            Les créneaux sont enregistrés dans le navigateur utilisé pour cette
-            page.
-          </p>
         </section>
 
         <section aria-label="Créneaux de la semaine">
@@ -292,7 +328,11 @@ export default function EmploiDuTempsPage() {
             <span>Horaires</span>
             <span />
           </div>
-          {ready && visibleShifts.length === 0 ? (
+          {loading ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              Chargement du planning…
+            </p>
+          ) : visibleShifts.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">
               Aucun créneau prévu cette semaine.
             </p>
@@ -314,7 +354,9 @@ export default function EmploiDuTempsPage() {
                   <span>
                     {POSITIONS.find(([value]) => value === shift.position)?.[1]}
                   </span>
-                  <span className="truncate font-medium">{shift.person}</span>
+                  <span className="truncate font-medium">
+                    {shift.user.name || shift.user.username}
+                  </span>
                   <span className="tabular-nums text-muted-foreground">
                     {shift.start} – {shift.end}
                   </span>
@@ -322,8 +364,8 @@ export default function EmploiDuTempsPage() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label={`Supprimer le créneau de ${shift.person}`}
-                    onClick={() => removeShift(shift.id)}
+                    aria-label={`Supprimer le créneau de ${shift.user.name || shift.user.username}`}
+                    onClick={() => void removeShift(shift.id)}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>

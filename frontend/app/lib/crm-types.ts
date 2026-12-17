@@ -15,6 +15,7 @@ export type Member = {
   accountRole?: AccountRoleName | undefined;
   walletAddress?: string | undefined;
   walletCurrency?: "USDC" | "USDT" | undefined;
+  autoWithdraw?: boolean | undefined;
 };
 export type ModelProfile = {
   id: string;

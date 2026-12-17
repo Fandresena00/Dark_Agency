@@ -19,21 +19,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const {
-    me,
-    authRole,
-    conversations,
-    saving,
-    error,
-    refresh,
-    authLoading,
-    logout,
-  } = useCrm();
+  const [loggingOut, setLoggingOut] = useState(false);
+  const { me, authRole, conversations, error, refresh, authLoading, logout } =
+    useCrm();
 
   useEffect(() => {
     if (!authLoading && !me) router.replace("/");
@@ -128,7 +121,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <Button
             variant="outline"
             size="sm"
+            disabled={loggingOut}
             onClick={async () => {
+              setLoggingOut(true);
               try {
                 await logout();
               } finally {
@@ -136,20 +131,16 @@ export default function AppLayout({ children }: { children: ReactNode }) {
               }
             }}
           >
-            <LogOut className="mr-2 h-4 w-4" />
-            Déconnexion
+            {loggingOut ? (
+              <span className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
+            ) : (
+              <LogOut className="mr-2 h-4 w-4" />
+            )}
+            {loggingOut ? "Déconnexion…" : "Déconnexion"}
           </Button>
         </div>
       </aside>
       <main className="min-w-0 flex-1 overflow-auto">
-        {saving && (
-          <p
-            role="status"
-            className="border-b px-6 py-2 text-xs text-muted-foreground"
-          >
-            Enregistrement en cours…
-          </p>
-        )}
         {error && (
           <div
             role="alert"

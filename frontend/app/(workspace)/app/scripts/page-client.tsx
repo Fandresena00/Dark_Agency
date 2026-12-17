@@ -2,7 +2,8 @@
 
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
-import { uid, useCrm } from "@/lib/crm-store";
+import { createWorkspaceScript, deleteWorkspaceScript } from "@/lib/auth";
+import { useCrm } from "@/lib/crm-store";
 import {
   canManageScript,
   isGlobalScript,
@@ -27,6 +28,8 @@ export default function ScriptsPage() {
   const [text, setText] = useState("");
   const [scope, setScope] = useState<"global" | "personal">("personal");
   const [copied, setCopied] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const mine = scriptsForViewer(scripts, me);
   const counts = {
@@ -45,29 +48,53 @@ export default function ScriptsPage() {
     );
   });
 
-  const add = (e: FormEvent) => {
+  const add = async (e: FormEvent) => {
     e.preventDefault();
-    if (!me || !title.trim() || !text.trim()) return;
+    if (!me || !title.trim() || !text.trim() || saving) return;
     const finalScope = canCreateGlobal ? scope : "personal";
-    set((s) => ({
-      ...s,
-      scripts: [
-        {
-          id: uid(),
-          title: title.trim(),
-          text: text.trim(),
-          ownerId: me.id,
-          scope: finalScope,
-        },
-        ...s.scripts,
-      ],
-    }));
-    setTitle("");
-    setText("");
+    setSaving(true);
+    setError("");
+    try {
+      const created = await createWorkspaceScript({
+        title: title.trim(),
+        text: text.trim(),
+        scope: finalScope === "global" ? "GLOBAL" : "PERSONAL",
+      });
+      set((current) => ({
+        ...current,
+        scripts: [
+          {
+            ...created,
+            scope: created.scope === "GLOBAL" ? "global" : "personal",
+          },
+          ...current.scripts,
+        ],
+      }));
+      setTitle("");
+      setText("");
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Création impossible.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const remove = (id: string) =>
-    set((s) => ({ ...s, scripts: s.scripts.filter((x) => x.id !== id) }));
+  const remove = async (id: string) => {
+    setError("");
+    try {
+      await deleteWorkspaceScript(id);
+      set((current) => ({
+        ...current,
+        scripts: current.scripts.filter((script) => script.id !== id),
+      }));
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Suppression impossible.",
+      );
+    }
+  };
 
   const copy = async (id: string, value: string) => {
     try {
@@ -93,6 +120,11 @@ export default function ScriptsPage() {
       />
 
       <div className="grid min-h-0 flex-1 gap-8 overflow-auto p-8 lg:grid-cols-[1fr_380px]">
+        {error && (
+          <p role="alert" className="text-sm text-destructive lg:col-span-2">
+            {error}
+          </p>
+        )}
         {/* ------------------------------ Liste ------------------------------ */}
         <section className="min-w-0">
           <div className="mb-5 flex flex-wrap items-center gap-3">
@@ -259,9 +291,9 @@ export default function ScriptsPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={!title.trim() || !text.trim()}
+            disabled={!title.trim() || !text.trim() || saving}
           >
-            Ajouter
+            {saving ? "Enregistrement…" : "Ajouter"}
           </Button>
         </form>
       </div>

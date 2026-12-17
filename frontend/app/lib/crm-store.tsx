@@ -15,6 +15,13 @@ import {
   getTelegramAccounts,
   getTelegramDialogs,
   getTelegramQueue,
+  getWorkspaceInvoices,
+  getWorkspaceMedia,
+  getWorkspacePayouts,
+  getWorkspaceSales,
+  getWorkspaceScripts,
+  getWorkspaceTeam,
+  getWorkspaceWallet,
   signIn,
   signOut,
   type AccountRole,
@@ -57,7 +64,6 @@ type Ctx = State & {
   logout: () => Promise<void>;
   set: (fn: (s: State) => State) => void;
   hydrated: boolean;
-  saving: boolean;
   error: string;
   refresh: () => Promise<void>;
   refreshQueue: () => Promise<void>;
@@ -114,7 +120,6 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   const [hydrated] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -159,6 +164,112 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     };
     stateRef.current = next;
     setState(next);
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    let active = true;
+    void Promise.all([
+      getWorkspaceTeam(),
+      getWorkspaceScripts(),
+      getWorkspaceSales(),
+      getWorkspaceWallet(),
+      getWorkspacePayouts(),
+      getWorkspaceInvoices(),
+      getWorkspaceMedia(),
+    ])
+      .then(([team, scripts, sales, wallet, payouts, invoices, media]) => {
+        if (!active) return;
+        const members: Member[] = team.map((user) => ({
+          id: user.id,
+          name: user.name ?? user.username,
+          login: user.username,
+          role: user.role === "MANAGER" ? "admin" : "agent",
+          active: user.isActive,
+          accountRole: user.role,
+          walletAddress: user.walletAddress ?? undefined,
+          walletCurrency: user.walletCurrency,
+          autoWithdraw: user.autoWithdraw,
+        }));
+        const knownIds = new Set(members.map((member) => member.id));
+        if (!knownIds.has(authUser.id)) {
+          members.push({
+            id: authUser.id,
+            name: authUser.name ?? authUser.email ?? "Utilisateur",
+            login: authUser.username,
+            role: ["SUPER_ADMIN", "ADMIN", "MANAGER"].includes(authUser.role)
+              ? "admin"
+              : "agent",
+            active: true,
+            accountRole: authUser.role,
+            walletAddress: wallet.walletAddress ?? undefined,
+            walletCurrency: wallet.walletCurrency,
+            autoWithdraw: wallet.autoWithdraw,
+          });
+          knownIds.add(authUser.id);
+        }
+        const workspaceSales = sales.map((sale) => ({
+          ...sale,
+          fanProfileUrl: sale.fanProfileUrl ?? undefined,
+          mediaId: sale.mediaId ?? undefined,
+          modelId: sale.modelId ?? undefined,
+        }));
+        for (const sale of workspaceSales) {
+          if (knownIds.has(sale.agentId)) continue;
+          knownIds.add(sale.agentId);
+          members.push({
+            id: sale.agentId,
+            name: sale.agentName,
+            login: sale.agentUsername,
+            role: "agent",
+            active: false,
+            accountRole: sale.agentRole,
+          });
+        }
+        const next: State = {
+          ...stateRef.current,
+          members: [
+            ...members,
+            ...stateRef.current.members.filter(
+              (member) => !knownIds.has(member.id),
+            ),
+          ],
+          scripts: scripts.map((script) => ({
+            ...script,
+            scope: script.scope === "GLOBAL" ? "global" : "personal",
+          })),
+          sales: workspaceSales,
+          payouts: payouts.map((payout) => ({
+            ...payout,
+            network: "Solana" as const,
+            txHash: payout.txHash ?? undefined,
+          })),
+          invoices: invoices.map((invoice) => ({
+            ...invoice,
+            address: invoice.address ?? undefined,
+          })),
+          media: media.map((asset) => ({
+            ...asset,
+            url: asset.url.startsWith("http")
+              ? asset.url
+              : `${(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(/\/$/, "")}${asset.url}`,
+          })),
+        };
+        stateRef.current = next;
+        setState(next);
+      })
+      .catch((failure: unknown) => {
+        if (active) {
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : "Impossible de charger les données de l’équipe.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, [authUser]);
 
   const login = async (username: string, password: string) => {
@@ -319,8 +430,6 @@ export function CrmProvider({ children }: { children: ReactNode }) {
         const next = fn(stateRef.current);
         stateRef.current = { ...next, userId: authUser?.id };
         setState(stateRef.current);
-        setSaving(true);
-        window.setTimeout(() => setSaving(false), 350);
       } catch (failure) {
         setError(
           failure instanceof Error
@@ -360,7 +469,6 @@ export function CrmProvider({ children }: { children: ReactNode }) {
         logout,
         set,
         hydrated,
-        saving,
         error,
         refresh,
         refreshQueue,

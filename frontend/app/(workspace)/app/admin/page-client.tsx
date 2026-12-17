@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   createUser,
+  deleteUser,
   getUsers,
   resetUserPassword,
   updateUser,
@@ -13,6 +14,7 @@ import {
   type ManagedUser,
 } from "@/lib/auth";
 import { useCrm } from "@/lib/crm-store";
+import { Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 const STAFF_ROLES: AccountRole[] = ["MANAGER", "CHATTEUR", "VIRTUAL_ASSISTANT"];
@@ -33,6 +35,7 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [temporaryPassword, setTemporaryPassword] = useState("");
+  const [deletingId, setDeletingId] = useState("");
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -158,6 +161,28 @@ export default function AdminPage() {
           ? failure.message
           : "Réinitialisation impossible.",
       );
+    }
+  }
+
+  async function removeUser(user: ManagedUser) {
+    const label = user.name || user.username;
+    if (!window.confirm(`Supprimer définitivement le compte de ${label} ?`)) {
+      return;
+    }
+    setError("");
+    setDeletingId(user.id);
+    try {
+      await deleteUser(user.id);
+      setAccounts((current) =>
+        current.filter((account) => account.id !== user.id),
+      );
+      setNotice("Le compte a été supprimé.");
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "Suppression impossible.",
+      );
+    } finally {
+      setDeletingId("");
     }
   }
 
@@ -363,6 +388,20 @@ export default function AdminPage() {
                               onClick={() => void resetPassword(user)}
                             >
                               Réinitialiser
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`Supprimer le compte de ${user.name || user.username}`}
+                              disabled={
+                                user.role === "SUPER_ADMIN" ||
+                                protectedAdmin ||
+                                deletingId === user.id
+                              }
+                              onClick={() => void removeUser(user)}
+                            >
+                              <Trash2 className="h-4 w-4" />
                             </Button>
                           </div>
                         </td>

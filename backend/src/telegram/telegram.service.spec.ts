@@ -40,6 +40,10 @@ function createService() {
   const service = new TelegramService(
     prisma as unknown as PrismaService,
     {} as ConfigService,
+    {
+      registerWorker: vi.fn().mockResolvedValue(undefined),
+      schedule: vi.fn().mockResolvedValue(undefined),
+    } as never,
   );
   return { service, prisma, transaction };
 }
