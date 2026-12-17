@@ -147,13 +147,33 @@ export function getTelegramDialogs(id: string) {
   return request<TelegramDialog[]>(`/telegram/${id}/dialogs`);
 }
 
-export function getTelegramMessages(id: string, peerId: string, limit = 100) {
+export function getTelegramMessages(
+  id: string,
+  peerId: string,
+  limit = 30,
+  beforeId?: number,
+) {
   return request<TelegramMessage[]>(
-    `/telegram/${id}/dialogs/${encodeURIComponent(peerId)}/messages?limit=${limit}`,
+    `/telegram/${id}/dialogs/${encodeURIComponent(peerId)}/messages?limit=${limit}${beforeId ? `&beforeId=${beforeId}` : ""}`,
   );
 }
 
-export function sendTelegramMessage(id: string, peerId: string, message: string) {
+export function displayTelegramMessageText(text: string) {
+  if (
+    /this message couldn't be displayed on your device due to copyright infringement\.?/i.test(
+      text.trim(),
+    )
+  ) {
+    return "Contenu indisponible : Telegram l’a bloqué pour des raisons de droits d’auteur.";
+  }
+  return text;
+}
+
+export function sendTelegramMessage(
+  id: string,
+  peerId: string,
+  message: string,
+) {
   return request<Pick<TelegramMessage, "id" | "text" | "date" | "outgoing">>(
     `/telegram/${id}/messages`,
     { method: "POST", body: JSON.stringify({ peerId, message }) },

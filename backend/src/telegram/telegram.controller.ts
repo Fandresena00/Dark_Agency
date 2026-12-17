@@ -91,6 +91,7 @@ export class TelegramController {
     @Param('socialMediaId') socialMediaId: string,
     @Param('peerId') peerId: string,
     @Query('limit', new ParseIntPipe({ optional: true })) limit = 30,
+    @Query('beforeId', new ParseIntPipe({ optional: true })) beforeId?: number,
   ) {
     return this.telegram.getMessages(
       socialMediaId,
@@ -98,6 +99,7 @@ export class TelegramController {
       user.role,
       peerId,
       limit,
+      beforeId,
     );
   }
 

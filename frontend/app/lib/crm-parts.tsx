@@ -1,4 +1,5 @@
 import { MediaAssetView } from "@/components/MediaAssetView";
+import { displayTelegramMessageText } from "@/lib/auth";
 import type { Conversation, MediaAsset, Message } from "@/lib/crm-store";
 import { cn } from "@/lib/utils";
 import { Lock, LockOpen } from "lucide-react";
@@ -237,7 +238,9 @@ export function MessageThread({
                     </p>
                   ))}
                 {!msg.link && msg.text && (
-                  <p className={cn(hasMedia && "px-2.5 py-1.5")}>{msg.text}</p>
+                  <p className={cn(hasMedia && "px-2.5 py-1.5")}>
+                    {displayTelegramMessageText(msg.text)}
+                  </p>
                 )}
               </div>
               <p

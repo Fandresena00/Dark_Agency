@@ -1,8 +1,6 @@
 import type {
-  Conversation,
   MediaAsset,
   Member,
-  Message,
   ModelProfile,
   Payout,
   Sale,
@@ -23,17 +21,6 @@ const CAMILLE = "demo-manager-1";
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-const LINK = (id: string) => `https://pay.dark-agency.app/m/${id}`;
-
-function msg(
-  id: string,
-  from: Message["from"],
-  text: string,
-  ago: number,
-  extra: Partial<Pick<Message, "price" | "mediaId" | "unlocked" | "link">> = {},
-): Message {
-  return { id, from, text, at: Date.now() - ago, ...extra };
-}
 
 const models: ModelProfile[] = [
   {
@@ -96,211 +83,6 @@ const media: MediaAsset[] = [
   asset("md-10", "model-3", "Pack Mystère — 8 photos", "image", 6_800_000, 25),
   asset("md-11", "model-3", "Ombres & lumière", "video", 71_000_000, 11),
   asset("md-12", "model-3", "Masque noir", "image", 2_700_000, 5),
-];
-
-const conversations: Conversation[] = [
-  {
-    id: "conv-1",
-    fan: "Thomas Berger",
-    unread: 3,
-    payer: true,
-    isNew: false,
-    inQueue: true,
-    assignedTo: DEMO_ADMIN_ID,
-    modelId: "model-1",
-    spent: 148,
-    messages: [
-      msg(
-        "1",
-        "fan",
-        "Salut Chloé, j'ai adoré ta dernière série de photos !",
-        2 * HOUR + 22 * MIN,
-      ),
-      msg(
-        "2",
-        "agent",
-        "Merci beaucoup Thomas 💙 Ça me fait vraiment plaisir.",
-        2 * HOUR + 18 * MIN,
-      ),
-      msg(
-        "3",
-        "agent",
-        "Un petit aperçu rien que pour toi 😉",
-        2 * HOUR + 15 * MIN,
-        { mediaId: "md-3" },
-      ),
-      msg("4", "agent", LINK("nuit-ete-a1"), 2 * HOUR + 12 * MIN, {
-        price: 60,
-        mediaId: "md-1",
-        unlocked: true,
-        link: LINK("nuit-ete-a1"),
-      }),
-      msg("5", "fan", "Tu en prépares d'autres pour cette semaine ?", 24 * MIN),
-      msg(
-        "6",
-        "fan",
-        "Je suis prêt à en prendre plusieurs si c'est le cas 😄",
-        22 * MIN,
-      ),
-      msg("7", "fan", "Dis-moi quand c'est dispo !", 20 * MIN),
-    ],
-  },
-  {
-    id: "conv-2",
-    fan: "Karim Haddad",
-    unread: 1,
-    payer: false,
-    isNew: true,
-    inQueue: true,
-    assignedTo: DEMO_ADMIN_ID,
-    modelId: "model-2",
-    spent: 0,
-    messages: [
-      msg("1", "fan", "Bonjour, je viens de découvrir ton profil.", 55 * MIN),
-      msg("2", "fan", "Qu'est-ce que tu proposes en ce moment ?", 52 * MIN),
-    ],
-  },
-  {
-    id: "conv-3",
-    fan: "Julien Marchand",
-    unread: 0,
-    payer: true,
-    isNew: false,
-    inQueue: true,
-    assignedTo: DEMO_ADMIN_ID,
-    modelId: "model-3",
-    spent: 82,
-    messages: [
-      msg(
-        "1",
-        "agent",
-        "Bonne journée Julien ! Tu as vu mon dernier post ?",
-        5 * HOUR,
-      ),
-      msg("2", "fan", "Oui, magnifique comme toujours.", 4 * HOUR + 10 * MIN),
-      msg("3", "agent", LINK("mystere-b2"), 4 * HOUR, {
-        price: 82,
-        mediaId: "md-10",
-        unlocked: true,
-        link: LINK("mystere-b2"),
-      }),
-      msg("4", "agent", LINK("ombres-c3"), 3 * HOUR + 50 * MIN, {
-        price: 45,
-        mediaId: "md-11",
-        unlocked: false,
-        link: LINK("ombres-c3"),
-      }),
-      msg(
-        "5",
-        "fan",
-        "Je repasse ce soir pour discuter 😉",
-        3 * HOUR + 40 * MIN,
-      ),
-    ],
-  },
-  {
-    id: "conv-4",
-    fan: "Antoine Lefèvre",
-    unread: 2,
-    payer: true,
-    isNew: false,
-    inQueue: false,
-    modelId: "model-1",
-    spent: 215,
-    messages: [
-      msg("1", "agent", LINK("exclu-14"), 6 * DAY, {
-        price: 120,
-        mediaId: "md-2",
-        unlocked: true,
-        link: LINK("exclu-14"),
-      }),
-      msg("2", "fan", "Hello ! Tu te souviens de moi ?", 3 * HOUR + 30 * MIN),
-      msg(
-        "3",
-        "fan",
-        "J'aimerais une autre vidéo personnalisée, c'est possible ?",
-        3 * HOUR + 24 * MIN,
-      ),
-    ],
-  },
-  {
-    id: "conv-5",
-    fan: "Samir Benali",
-    unread: 1,
-    payer: false,
-    isNew: true,
-    inQueue: false,
-    modelId: "model-2",
-    spent: 0,
-    messages: [
-      msg(
-        "1",
-        "fan",
-        "Salut ! Je peux avoir un aperçu de tes contenus ?",
-        20 * HOUR,
-      ),
-    ],
-  },
-  {
-    id: "conv-6",
-    fan: "Nicolas Perrin",
-    unread: 0,
-    payer: true,
-    isNew: false,
-    inQueue: false,
-    modelId: "model-3",
-    spent: 56,
-    messages: [
-      msg("1", "agent", LINK("mystere-d4"), 27 * HOUR, {
-        price: 56,
-        mediaId: "md-10",
-        unlocked: true,
-        link: LINK("mystere-d4"),
-      }),
-      msg("2", "fan", "Merci pour le pack, il est superbe !", 26 * HOUR),
-      msg(
-        "3",
-        "agent",
-        "Avec plaisir Nicolas, content que ça te plaise.",
-        25 * HOUR,
-      ),
-    ],
-  },
-  {
-    id: "conv-7",
-    fan: "Hugo Delmas",
-    unread: 4,
-    payer: true,
-    isNew: false,
-    inQueue: true,
-    assignedTo: LINA,
-    modelId: "model-1",
-    spent: 310,
-    messages: [
-      msg("1", "fan", "Je suis dispo ce soir si tu veux discuter.", 30 * HOUR),
-      msg(
-        "2",
-        "fan",
-        "J'ai aussi une demande spéciale 👀",
-        30 * HOUR - 2 * MIN,
-      ),
-      msg("3", "fan", "Tu me réponds quand tu peux.", 29 * HOUR),
-      msg("4", "fan", "Je ne bouge pas.", 28 * HOUR),
-    ],
-  },
-  {
-    id: "conv-8",
-    fan: "Mathieu Garnier",
-    unread: 0,
-    payer: false,
-    isNew: true,
-    inQueue: false,
-    modelId: "model-2",
-    spent: 0,
-    messages: [
-      msg("1", "fan", "Bonsoir, c'est quoi tes horaires de réponse ?", 3 * DAY),
-    ],
-  },
 ];
 
 const scripts: Script[] = [
@@ -556,10 +338,7 @@ export function buildDemoState(): State {
     pendingMembers: [],
     models,
     media,
-    conversations: conversations.map((c) => ({
-      ...c,
-      profileUrl: fanProfileUrl(c.fan),
-    })),
+    conversations: [],
     scripts,
     sales,
     payouts: genPayouts(members, sales),

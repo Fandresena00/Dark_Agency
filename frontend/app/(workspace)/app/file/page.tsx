@@ -1,7 +1,7 @@
 "use client";
 
 import { MediaAssetView } from "@/components/MediaAssetView";
-import { getTelegramMessages, sendTelegramMessage } from "@/lib/auth";
+import { sendTelegramMessage } from "@/lib/auth";
 import {
   Avatar,
   MAX_QUEUE,
@@ -28,6 +28,7 @@ import {
   unlockPurchasedMedia,
 } from "@/lib/media";
 import { scriptsForViewer } from "@/lib/scripts";
+import { useTelegramHistory } from "@/lib/use-telegram-history";
 import { cn } from "@/lib/utils";
 import {
   Images,
@@ -39,7 +40,14 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 const QUICK_PRICES = PACKS.filter((p) => p.price <= 60);
 
@@ -57,8 +65,17 @@ export default function FilePage() {
   const [price, setPrice] = useState("25");
   const [sendError, setSendError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const historyScrollRef = useRef<HTMLDivElement>(null);
+  const previousScrollHeight = useRef<number | null>(null);
 
   const current = queue.find((c) => c.id === selected) ?? queue[0];
+  const {
+    loading,
+    loadingOlder,
+    hasOlder,
+    error: historyError,
+    loadOlder,
+  } = useTelegramHistory(current, current?.messages ?? [], set);
   const model = models.find((m) => m.id === current?.modelId);
   const myScripts = scriptsForViewer(scripts, me);
   const purchases = current ? purchaseHistory(current.messages) : [];
@@ -86,48 +103,18 @@ export default function FilePage() {
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [current?.id, current?.messages.length]);
+    if (current?.id && !loading) {
+      endRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    }
+  }, [current?.id, loading]);
 
-  useEffect(() => {
-    if (!current?.telegramAccountId || !current.telegramPeerId) return;
-    let active = true;
-    void getTelegramMessages(current.telegramAccountId, current.telegramPeerId)
-      .then((messages) => {
-        if (!active) return;
-        set((state) => ({
-          ...state,
-          conversations: state.conversations.map((conversation) =>
-            conversation.id === current.id
-              ? {
-                  ...conversation,
-                  messages: [...messages]
-                    .sort((a, b) => a.date - b.date)
-                    .map((message) => ({
-                      id: String(message.id),
-                      from: message.outgoing ? "agent" : "fan",
-                      text: message.text,
-                      at: message.date * 1_000,
-                    })),
-                }
-              : conversation,
-          ),
-        }));
-        setSendError("");
-      })
-      .catch((failure: unknown) => {
-        if (active) {
-          setSendError(
-            failure instanceof Error
-              ? failure.message
-              : "Impossible de charger les messages Telegram.",
-          );
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [current?.id, current?.telegramAccountId, current?.telegramPeerId, set]);
+  useLayoutEffect(() => {
+    const container = historyScrollRef.current;
+    if (!container || previousScrollHeight.current === null) return;
+    container.scrollTop +=
+      container.scrollHeight - previousScrollHeight.current;
+    previousScrollHeight.current = null;
+  }, [current?.messages.length]);
 
   const appendMessage = (conversationId: string, message: Message) =>
     set((s) => ({
@@ -372,12 +359,56 @@ export default function FilePage() {
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-auto px-8 py-6">
+            <div
+              ref={historyScrollRef}
+              onScroll={(event) => {
+                if (
+                  event.currentTarget.scrollTop > 40 ||
+                  !hasOlder ||
+                  loadingOlder
+                )
+                  return;
+                previousScrollHeight.current = event.currentTarget.scrollHeight;
+                void loadOlder();
+              }}
+              className="min-h-0 flex-1 overflow-auto px-8 py-6"
+            >
+              {hasOlder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const container = historyScrollRef.current;
+                    if (container)
+                      previousScrollHeight.current = container.scrollHeight;
+                    void loadOlder();
+                  }}
+                  disabled={loadingOlder}
+                  className="mx-auto mb-3 block text-xs text-primary disabled:opacity-60"
+                >
+                  {loadingOlder ? "Chargement…" : "Charger plus de messages"}
+                </button>
+              )}
+              {loadingOlder && (
+                <p
+                  className="mb-3 text-center text-xs text-muted-foreground"
+                  role="status"
+                >
+                  Chargement des anciens messages…
+                </p>
+              )}
               <MessageThread
                 messages={current.messages}
                 media={media}
                 onSimulatePay={simulatePayment}
               />
+              {loading && (
+                <p
+                  className="mt-3 text-center text-sm text-muted-foreground"
+                  role="status"
+                >
+                  Chargement des messages…
+                </p>
+              )}
               <div ref={endRef} />
             </div>
 
@@ -555,9 +586,9 @@ export default function FilePage() {
                   <SendHorizontal className="h-4 w-4" />
                 </button>
               </div>
-              {sendError && (
+              {(historyError || sendError) && (
                 <p role="alert" className="mt-2 text-sm text-destructive">
-                  {sendError}
+                  {historyError || sendError}
                 </p>
               )}
             </div>

@@ -240,21 +240,24 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("telegram-accounts-updated", refreshTelegram);
   }, [authUser, refreshTelegram]);
 
-  const set = (fn: (current: State) => State) => {
-    try {
-      const next = fn(stateRef.current);
-      stateRef.current = { ...next, userId: authUser?.id ?? DEMO_ADMIN_ID };
-      setState(stateRef.current);
-      setSaving(true);
-      window.setTimeout(() => setSaving(false), 350);
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Les données sont invalides.",
-      );
-    }
-  };
+  const set = useCallback(
+    (fn: (current: State) => State) => {
+      try {
+        const next = fn(stateRef.current);
+        stateRef.current = { ...next, userId: authUser?.id ?? DEMO_ADMIN_ID };
+        setState(stateRef.current);
+        setSaving(true);
+        window.setTimeout(() => setSaving(false), 350);
+      } catch (failure) {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "Les données sont invalides.",
+        );
+      }
+    },
+    [authUser],
+  );
 
   const me: Member | undefined = authUser
     ? {

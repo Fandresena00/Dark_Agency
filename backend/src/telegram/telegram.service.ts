@@ -230,11 +230,13 @@ export class TelegramService implements OnModuleDestroy {
     role: UserRole,
     peerId: string,
     requestedLimit: number,
+    beforeId?: number,
   ) {
     const client = await this.getClient(socialMediaId, userId, role);
     const peer = await this.resolvePeer(client, peerId);
     const messages = await client.getMessages(peer, {
       limit: Math.min(100, Math.max(1, requestedLimit)),
+      offsetId: beforeId ?? 0,
     });
     return messages.map((message) => ({
       id: message.id,

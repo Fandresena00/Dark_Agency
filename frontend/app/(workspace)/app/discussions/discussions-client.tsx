@@ -13,7 +13,7 @@ import {
   previewText,
 } from "@/lib/crm-parts";
 import { useCrm } from "@/lib/crm-store";
-import { getTelegramMessages } from "@/lib/auth";
+import { useTelegramHistory } from "@/lib/use-telegram-history";
 import { cn } from "@/lib/utils";
 import {
   ArrowRight,
@@ -24,15 +24,25 @@ import {
   Search,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 type Filter = "all" | "unread" | "payer" | "new";
 
 export default function DiscussionsClient() {
-  const { conversations, members, media, me, set, refreshTelegram } = useCrm();
+  const {
+    conversations,
+    members,
+    media,
+    me,
+    set,
+    refreshTelegram,
+    authLoading,
+  } = useCrm();
   const [selected, setSelected] = useState<string>();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const historyScrollRef = useRef<HTMLDivElement>(null);
+  const previousScrollHeight = useRef<number | null>(null);
 
   useEffect(() => {
     window.dispatchEvent(new Event("telegram-accounts-updated"));
@@ -73,37 +83,25 @@ export default function DiscussionsClient() {
     : undefined;
   const inMyQueue = current?.inQueue && current.assignedTo === me?.id;
   const inOtherQueue = current?.inQueue && !inMyQueue;
+  const { loading, loadingOlder, hasOlder, error, loadOlder } =
+    useTelegramHistory(current, current?.messages ?? [], set);
+
+  useLayoutEffect(() => {
+    const container = historyScrollRef.current;
+    if (!container || previousScrollHeight.current === null) return;
+    container.scrollTop +=
+      container.scrollHeight - previousScrollHeight.current;
+    previousScrollHeight.current = null;
+  }, [current?.messages.length]);
 
   useEffect(() => {
-    if (!current?.telegramAccountId || !current.telegramPeerId) return;
-    let active = true;
-    void getTelegramMessages(current.telegramAccountId, current.telegramPeerId)
-      .then((messages) => {
-        if (!active) return;
-        set((state) => ({
-          ...state,
-          conversations: state.conversations.map((conversation) =>
-            conversation.id === current.id
-              ? {
-                  ...conversation,
-                  messages: [...messages]
-                    .sort((a, b) => a.date - b.date)
-                    .map((message) => ({
-                      id: String(message.id),
-                      from: message.outgoing ? "agent" : "fan",
-                      text: message.text,
-                      at: message.date * 1_000,
-                    })),
-                }
-              : conversation,
-          ),
-        }));
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [current?.id, current?.telegramAccountId, current?.telegramPeerId, set]);
+    if (!loading) {
+      historyScrollRef.current?.scrollTo({
+        top: historyScrollRef.current.scrollHeight,
+        behavior: "auto",
+      });
+    }
+  }, [current?.id, loading]);
 
   const addToQueue = (id: string) => {
     if (!me || full) return;
@@ -183,7 +181,12 @@ export default function DiscussionsClient() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
-            {!conversations.length && (
+            {authLoading && (
+              <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+                Chargement des discussions…
+              </p>
+            )}
+            {!authLoading && !conversations.length && (
               <p className="px-3 py-8 text-center text-sm text-muted-foreground">
                 Aucune conversation enregistrée.
               </p>
@@ -296,14 +299,65 @@ export default function DiscussionsClient() {
               </div>
 
               <div
+                ref={historyScrollRef}
+                onScroll={(event) => {
+                  if (
+                    event.currentTarget.scrollTop > 40 ||
+                    !hasOlder ||
+                    loadingOlder
+                  )
+                    return;
+                  previousScrollHeight.current =
+                    event.currentTarget.scrollHeight;
+                  void loadOlder();
+                }}
                 className="min-h-0 flex-1 overflow-auto px-8 py-6"
                 key={current.id}
               >
+                {hasOlder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const container = historyScrollRef.current;
+                      if (container)
+                        previousScrollHeight.current = container.scrollHeight;
+                      void loadOlder();
+                    }}
+                    disabled={loadingOlder}
+                    className="mx-auto mb-3 block text-xs text-primary disabled:opacity-60"
+                  >
+                    {loadingOlder ? "Chargement…" : "Charger plus de messages"}
+                  </button>
+                )}
+                {loadingOlder && (
+                  <p
+                    className="mb-3 text-center text-xs text-muted-foreground"
+                    role="status"
+                  >
+                    Chargement des anciens messages…
+                  </p>
+                )}
                 <MessageThread
                   messages={current.messages}
                   media={media}
                   muted
                 />
+                {loading && (
+                  <p
+                    className="mt-3 text-center text-sm text-muted-foreground"
+                    role="status"
+                  >
+                    Chargement des messages…
+                  </p>
+                )}
+                {error && (
+                  <p
+                    role="alert"
+                    className="mt-3 text-center text-sm text-destructive"
+                  >
+                    {error}
+                  </p>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-3 border-t bg-card/40 px-6 py-4 text-sm text-muted-foreground">
