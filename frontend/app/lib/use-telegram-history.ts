@@ -53,6 +53,12 @@ export function useTelegramHistory(
                 from: message.outgoing ? "agent" : "fan",
                 text: message.text,
                 at: message.date * 1_000,
+                telegramMediaType: message.mediaType,
+                telegramMediaMimeType: message.mediaMimeType,
+                telegramAccountId,
+                telegramPeerId,
+                isTelegramNotification: message.isNotification,
+                telegramNotificationText: message.notificationText ?? undefined,
               }) as Message,
           );
         set((state) => ({
@@ -122,6 +128,12 @@ export function useTelegramHistory(
               from: message.outgoing ? "agent" : "fan",
               text: message.text,
               at: message.date * 1_000,
+              telegramMediaType: message.mediaType,
+              telegramMediaMimeType: message.mediaMimeType,
+              telegramAccountId,
+              telegramPeerId,
+              isTelegramNotification: message.isNotification,
+              telegramNotificationText: message.notificationText ?? undefined,
             }) as Message,
         );
       set((state) => ({

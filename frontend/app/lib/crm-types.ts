@@ -45,6 +45,12 @@ export type Message = {
   mediaId?: string | undefined;
   unlocked?: boolean | undefined;
   link?: string | undefined;
+  telegramMediaType?: "image" | "video" | null | undefined;
+  telegramMediaMimeType?: string | null | undefined;
+  telegramAccountId?: string | undefined;
+  telegramPeerId?: string | undefined;
+  isTelegramNotification?: boolean | undefined;
+  telegramNotificationText?: string | undefined;
 };
 export type Conversation = {
   id: string;

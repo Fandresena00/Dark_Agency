@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { Api } from 'teleproto/tl';
@@ -243,6 +244,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             text: dialog.message.message ?? '',
             date: dialog.message.date,
             outgoing: dialog.message.out,
+            mediaType: this.telegramMediaType(dialog.message),
+            mediaMimeType: this.telegramMediaMimeType(dialog.message),
+            isNotification:
+              String(dialog.message.className) === 'MessageService',
+            notificationText: this.telegramNotificationText(dialog.message),
           }
         : null,
     }));
@@ -428,9 +434,40 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       text: message.message ?? '',
       date: message.date,
       outgoing: message.out,
+      mediaType: this.telegramMediaType(message),
+      mediaMimeType: this.telegramMediaMimeType(message),
+      isNotification: String(message.className) === 'MessageService',
+      notificationText: this.telegramNotificationText(message),
       senderId: message.senderId?.toString() ?? null,
       replyToMessageId: message.replyTo?.replyToMsgId ?? null,
     }));
+  }
+
+  async getMessageMedia(
+    socialMediaId: string,
+    userId: string,
+    role: UserRole,
+    peerId: string,
+    messageId: number,
+  ) {
+    const client = await this.getClient(socialMediaId, userId, role);
+    const peer = await this.resolvePeer(client, peerId);
+    const [message] = await client.getMessages(peer, { ids: messageId });
+    if (!message?.media) {
+      throw new BadRequestException('Ce message ne contient aucun média.');
+    }
+    const mediaType = this.telegramMediaType(message);
+    if (mediaType !== 'image' && mediaType !== 'video') {
+      throw new BadRequestException(
+        'Ce média Telegram n’est pas une image ou vidéo.',
+      );
+    }
+    return {
+      stream: Readable.from(client.iterDownload(message)),
+      mimeType:
+        this.telegramMediaMimeType(message) ??
+        (mediaType === 'image' ? 'image/jpeg' : 'video/mp4'),
+    };
   }
 
   async sendMessage(
@@ -607,6 +644,101 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
       data: { lastActivityAt: new Date() },
     });
+  }
+
+  private telegramMediaType(message: Api.Message) {
+    const media = message.media;
+    const mediaName = media?.className;
+    if (mediaName === 'MessageMediaPhoto') return 'image' as const;
+    if (
+      mediaName !== 'MessageMediaDocument' ||
+      !media ||
+      !('document' in media) ||
+      media.document?.className !== 'Document'
+    ) {
+      return null;
+    }
+    const mimeType = media.document.mimeType;
+    if (mimeType.startsWith('image/')) return 'image' as const;
+    if (mimeType.startsWith('video/') || media.video) return 'video' as const;
+    return null;
+  }
+
+  private telegramMediaMimeType(message: Api.Message) {
+    const media = message.media;
+    if (
+      media?.className === 'MessageMediaDocument' &&
+      'document' in media &&
+      media.document?.className === 'Document'
+    ) {
+      return media.document.mimeType;
+    }
+    if (media?.className === 'MessageMediaPhoto') return 'image/jpeg';
+    return null;
+  }
+
+  private telegramNotificationText(message: Api.Message) {
+    const service = message as unknown as {
+      action?: {
+        className?: string;
+        title?: string;
+        message?: string;
+        users?: unknown[];
+      };
+      actionEntities?: unknown[];
+    };
+    const action = service.action;
+    if (!action) return null;
+    if (action.message) return action.message;
+
+    const users = (service.actionEntities ?? [])
+      .map((entity) => {
+        if (!entity || typeof entity !== 'object') return '';
+        const user = entity as {
+          firstName?: string;
+          lastName?: string;
+          title?: string;
+        };
+        return (
+          [user.firstName, user.lastName].filter(Boolean).join(' ') ||
+          user.title ||
+          ''
+        );
+      })
+      .filter(Boolean);
+
+    switch (action.className) {
+      case 'MessageActionChatCreate':
+      case 'MessageActionChannelCreate':
+        return action.title
+          ? `Création de « ${action.title} »`
+          : 'Conversation créée';
+      case 'MessageActionChatEditTitle':
+        return action.title
+          ? `Nom changé en « ${action.title} »`
+          : 'Nom de la conversation modifié';
+      case 'MessageActionChatAddUser':
+        return users.length
+          ? `${users.join(', ')} ajouté${users.length > 1 ? 's' : ''}`
+          : 'Membre ajouté';
+      case 'MessageActionChatDeleteUser':
+        return users.length
+          ? `${users.join(', ')} supprimé${users.length > 1 ? 's' : ''}`
+          : 'Membre supprimé';
+      case 'MessageActionChatJoinedByLink':
+        return 'A rejoint via un lien d’invitation';
+      case 'MessageActionPinMessage':
+        return 'Message épinglé';
+      case 'MessageActionHistoryClear':
+        return 'Historique effacé';
+      case 'MessageActionScreenshotTaken':
+        return 'Capture d’écran effectuée';
+      default:
+        return (
+          action.className?.replace(/^MessageAction/, '') ??
+          'Notification Telegram'
+        );
+    }
   }
 
   private async saveAccount(pending: PendingLogin, telegramUser: Api.TypeUser) {

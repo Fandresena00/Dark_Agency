@@ -82,6 +82,10 @@ export type TelegramDialog = {
     text: string;
     date: number;
     outgoing: boolean;
+    mediaType?: "image" | "video" | null;
+    mediaMimeType?: string | null;
+    isNotification?: boolean;
+    notificationText?: string | null;
   } | null;
 };
 
@@ -92,6 +96,10 @@ export type TelegramMessage = {
   outgoing: boolean;
   senderId: string | null;
   replyToMessageId: number | null;
+  mediaType?: "image" | "video" | null;
+  mediaMimeType?: string | null;
+  isNotification?: boolean;
+  notificationText?: string | null;
 };
 
 export type TelegramQueueEntry = {
@@ -197,6 +205,27 @@ export function getTelegramMessages(
   return request<TelegramMessage[]>(
     `/telegram/${id}/dialogs/${encodeURIComponent(peerId)}/messages?limit=${limit}${beforeId ? `&beforeId=${beforeId}` : ""}`,
   );
+}
+
+export async function getTelegramMessageMedia(
+  accountId: string,
+  peerId: string,
+  messageId: string,
+) {
+  const response = await fetch(
+    `${API_URL}/telegram/${accountId}/dialogs/${encodeURIComponent(peerId)}/messages/${encodeURIComponent(messageId)}/media`,
+    { credentials: "include" },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      message?: string | string[];
+    } | null;
+    const message = Array.isArray(body?.message)
+      ? body.message.join(" ")
+      : body?.message;
+    throw new Error(message || "Impossible de charger le média Telegram.");
+  }
+  return response.blob();
 }
 
 export function displayTelegramMessageText(text: string) {

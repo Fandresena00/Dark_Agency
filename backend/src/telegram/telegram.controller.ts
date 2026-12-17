@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, Roles } from '../auth/decorators/auth.decorators.js';
@@ -147,6 +148,26 @@ export class TelegramController {
       limit,
       beforeId,
     );
+  }
+
+  @Get(':socialMediaId/dialogs/:peerId/messages/:messageId/media')
+  async messageMedia(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+    @Param('peerId') peerId: string,
+    @Param('messageId', ParseIntPipe) messageId: number,
+  ) {
+    const media = await this.telegram.getMessageMedia(
+      socialMediaId,
+      user.id,
+      user.role,
+      peerId,
+      messageId,
+    );
+    return new StreamableFile(media.stream, {
+      type: media.mimeType,
+      disposition: 'inline',
+    });
   }
 
   @Post(':socialMediaId/messages')

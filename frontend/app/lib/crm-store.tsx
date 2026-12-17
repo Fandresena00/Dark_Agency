@@ -236,6 +236,13 @@ export function CrmProvider({ children }: { children: ReactNode }) {
                     from: dialog.lastMessage.outgoing ? "agent" : "fan",
                     text: dialog.lastMessage.text,
                     at: dialog.lastMessage.date * 1_000,
+                    telegramMediaType: dialog.lastMessage.mediaType,
+                    telegramMediaMimeType: dialog.lastMessage.mediaMimeType,
+                    telegramAccountId: account.id,
+                    telegramPeerId: dialog.peerId,
+                    isTelegramNotification: dialog.lastMessage.isNotification,
+                    telegramNotificationText:
+                      dialog.lastMessage.notificationText ?? undefined,
                   } as const,
                 ]
               : [],

@@ -1,8 +1,16 @@
 import { MediaAssetView } from "@/components/MediaAssetView";
-import { displayTelegramMessageText } from "@/lib/auth";
+import { getTelegramMessageMedia } from "@/lib/auth";
 import type { Conversation, MediaAsset, Message } from "@/lib/crm-store";
 import { cn } from "@/lib/utils";
-import { Lock, LockOpen } from "lucide-react";
+import {
+  Image as ImageIcon,
+  LoaderCircle,
+  Lock,
+  LockOpen,
+  Video,
+} from "lucide-react";
+import Image from "next/image";
+import { useEffect, useState } from "react";
 
 export const MAX_QUEUE = 20;
 export const MAX_PINNED_QUEUE = 5;
@@ -69,6 +77,10 @@ export const eur = (n: number) =>
 /** Texte court d'un message pour les listes (jamais le lien brut). */
 export function previewText(message: Message | undefined) {
   if (!message) return "";
+  if (message.telegramMediaType === "image") return message.text || "📷 Photo";
+  if (message.telegramMediaType === "video") return message.text || "🎬 Vidéo";
+  if (message.isTelegramNotification && !message.text)
+    return message.telegramNotificationText || "Notification Telegram";
   if (message.link) return `🔒 Contenu payant · ${eur(message.price ?? 0)}`;
   if (message.mediaId)
     return message.text ? `📎 ${message.text}` : "📎 Média envoyé";
@@ -209,15 +221,20 @@ export function MessageThread({
               <div
                 className={cn(
                   "rounded-2xl text-sm leading-relaxed",
-                  hasMedia ? "p-1.5" : "px-4 py-2.5",
-                  mine
+                  msg.isTelegramNotification
+                    ? "bg-transparent px-4 py-1 text-center text-xs text-muted-foreground"
+                    : hasMedia
+                      ? "p-1.5"
+                      : "px-4 py-2.5",
+                  !msg.isTelegramNotification && mine
                     ? cn(
                         "rounded-br-md",
                         muted
                           ? "bg-primary/30 text-foreground/80"
                           : "bg-primary text-primary-foreground",
                       )
-                    : "rounded-bl-md bg-secondary text-secondary-foreground",
+                    : !msg.isTelegramNotification &&
+                        "rounded-bl-md bg-secondary text-secondary-foreground",
                 )}
               >
                 {hasMedia &&
@@ -232,10 +249,14 @@ export function MessageThread({
                       Média supprimé de la bibliothèque
                     </p>
                   ))}
+                {msg.telegramMediaType &&
+                  msg.telegramAccountId &&
+                  msg.telegramPeerId && <TelegramMedia message={msg} />}
                 {!msg.link && msg.text && (
-                  <p className={cn(hasMedia && "px-2.5 py-1.5")}>
-                    {displayTelegramMessageText(msg.text)}
-                  </p>
+                  <p className={cn(hasMedia && "px-2.5 py-1.5")}>{msg.text}</p>
+                )}
+                {!msg.text && msg.isTelegramNotification && (
+                  <p>{msg.telegramNotificationText}</p>
                 )}
               </div>
               <p
@@ -251,5 +272,76 @@ export function MessageThread({
         );
       })}
     </div>
+  );
+}
+
+function TelegramMedia({ message }: { message: Message }) {
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    void getTelegramMessageMedia(
+      message.telegramAccountId!,
+      message.telegramPeerId!,
+      message.id,
+    )
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [message.id, message.telegramAccountId, message.telegramPeerId]);
+
+  if (failed) {
+    return (
+      <p className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+        {message.telegramMediaType === "video" ? (
+          <Video className="h-4 w-4" />
+        ) : (
+          <ImageIcon className="h-4 w-4" />
+        )}
+        Média Telegram indisponible
+      </p>
+    );
+  }
+  if (!src) {
+    return (
+      <span
+        className="flex h-32 w-48 items-center justify-center rounded-lg bg-background/30"
+        role="status"
+        aria-label="Chargement du média Telegram"
+      >
+        <LoaderCircle className="h-5 w-5 animate-spin" />
+      </span>
+    );
+  }
+  if (message.telegramMediaType === "video") {
+    return (
+      <video
+        src={src}
+        controls
+        playsInline
+        className="max-h-96 max-w-full rounded-lg"
+      />
+    );
+  }
+  return (
+    <Image
+      src={src}
+      alt="Image envoyée sur Telegram"
+      width={640}
+      height={480}
+      unoptimized
+      className="max-h-96 max-w-full rounded-lg object-contain"
+    />
   );
 }

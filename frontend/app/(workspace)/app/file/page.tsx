@@ -2,6 +2,11 @@
 
 import { MediaAssetView } from "@/components/MediaAssetView";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   recordTelegramQueueActivity,
   removeTelegramQueueEntry,
   sendTelegramMessage,
@@ -19,6 +24,7 @@ import {
   previewText,
 } from "@/lib/crm-parts";
 import {
+  EMOJIS,
   PACKS,
   uid,
   useCrm,
@@ -39,10 +45,12 @@ import { cn } from "@/lib/utils";
 import {
   Images,
   ListTodo,
+  LoaderCircle,
   Pin,
   Plus,
   SendHorizontal,
   ShoppingBag,
+  Smile,
   UserRound,
   X,
 } from "lucide-react";
@@ -57,6 +65,7 @@ import {
 } from "react";
 
 const QUICK_PRICES = PACKS.filter((p) => p.price <= 60);
+const MAX_MESSAGE_LENGTH = 4096;
 
 export default function FilePage() {
   const { conversations, models, media, scripts, me, set, refreshQueue } =
@@ -72,11 +81,14 @@ export default function FilePage() {
   const [paid, setPaid] = useState(true);
   const [price, setPrice] = useState("25");
   const [sendError, setSendError] = useState("");
+  const [sending, setSending] = useState(false);
   const [queueError, setQueueError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const previousScrollHeight = useRef<number | null>(null);
   const lastActivitySentAt = useRef(0);
+  const sendLock = useRef(false);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const current = queue.find((c) => c.id === selected) ?? queue[0];
   const {
@@ -169,10 +181,18 @@ export default function FilePage() {
 
   const send = async () => {
     const text = draft.trim();
-    if (!current || !text) return;
+    if (
+      !current ||
+      !text ||
+      text.length > MAX_MESSAGE_LENGTH ||
+      sendLock.current
+    )
+      return;
+    sendLock.current = true;
+    setSending(true);
     setSendError("");
-    if (current.telegramAccountId && current.telegramPeerId) {
-      try {
+    try {
+      if (current.telegramAccountId && current.telegramPeerId) {
         const sent = await sendTelegramMessage(
           current.telegramAccountId,
           current.telegramPeerId,
@@ -185,22 +205,39 @@ export default function FilePage() {
           at: sent.date * 1_000,
         });
         setDraft("");
-      } catch (failure) {
-        setSendError(
-          failure instanceof Error
-            ? failure.message
-            : "Impossible d'envoyer le message Telegram.",
-        );
+        return;
       }
-      return;
+      appendMessage(current.id, {
+        id: uid(),
+        from: "agent",
+        text,
+        at: Date.now(),
+      });
+      setDraft("");
+    } catch (failure) {
+      setSendError(
+        failure instanceof Error
+          ? failure.message
+          : "Impossible d'envoyer le message Telegram.",
+      );
+    } finally {
+      sendLock.current = false;
+      setSending(false);
     }
-    appendMessage(current.id, {
-      id: uid(),
-      from: "agent",
-      text,
-      at: Date.now(),
+  };
+
+  const appendEmoji = (emoji: string) => {
+    const composer = composerRef.current;
+    const start = composer?.selectionStart ?? draft.length;
+    const end = composer?.selectionEnd ?? start;
+    if (draft.length - (end - start) + emoji.length > MAX_MESSAGE_LENGTH)
+      return;
+    const next = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+    setDraft(next);
+    requestAnimationFrame(() => {
+      composer?.focus();
+      composer?.setSelectionRange(start + emoji.length, start + emoji.length);
     });
-    setDraft("");
   };
 
   /** Gratuit : média envoyé tel quel. Payant : seul le lien de paiement est envoyé. */
@@ -668,28 +705,72 @@ export default function FilePage() {
                 >
                   <Images className="h-4 w-4" />
                 </button>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Afficher les emojis"
+                      title="Emojis"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/5 hover:text-foreground"
+                    >
+                      <Smile className="h-4 w-4" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-64 p-2">
+                    <div className="grid grid-cols-7 gap-1">
+                      {EMOJIS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => appendEmoji(emoji)}
+                          aria-label={`Ajouter ${emoji}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-md text-lg hover:bg-accent"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 <textarea
+                  ref={composerRef}
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  maxLength={MAX_MESSAGE_LENGTH}
+                  onChange={(e) =>
+                    setDraft(e.target.value.slice(0, MAX_MESSAGE_LENGTH))
+                  }
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      send();
+                      void send();
                     }
                   }}
-                  rows={1}
+                  rows={3}
+                  aria-label="Message à envoyer"
                   placeholder={`Répondre à ${current.fan}…`}
-                  className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
+                  className="max-h-36 min-h-20 flex-1 resize-y bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
                 />
                 <button
-                  onClick={send}
-                  disabled={!draft.trim()}
-                  aria-label="Envoyer"
+                  onClick={() => void send()}
+                  disabled={
+                    !draft.trim() ||
+                    sending ||
+                    draft.trim().length > MAX_MESSAGE_LENGTH
+                  }
+                  aria-label={sending ? "Envoi en cours" : "Envoyer"}
+                  title={`${draft.trim().length}/${MAX_MESSAGE_LENGTH} caractères`}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity disabled:opacity-30"
                 >
-                  <SendHorizontal className="h-4 w-4" />
+                  {sending ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <SendHorizontal className="h-4 w-4" />
+                  )}
                 </button>
               </div>
+              <p className="mt-1 text-right text-[11px] text-muted-foreground">
+                {draft.length}/{MAX_MESSAGE_LENGTH}
+              </p>
               {(historyError || sendError) && (
                 <p role="alert" className="mt-2 text-sm text-destructive">
                   {historyError || sendError}
