@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  getCreatorModels,
   getCurrentUser,
   getTelegramAccounts,
   getTelegramDialogs,
@@ -21,7 +22,6 @@ import {
   type TelegramQueueEntry,
 } from "./auth";
 import { emptyState, type Member, type State } from "./crm-types";
-import { DEMO_ADMIN_ID, adoptDemoOwner, buildDemoState } from "./demo-data";
 
 export type {
   Conversation,
@@ -119,21 +119,14 @@ export function CrmProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const initializeDemo = () => {
-      const initial = buildDemoState();
-      stateRef.current = initial;
-      setState(initial);
-    };
     void getCurrentUser()
       .then((user) => {
         if (active) {
-          initializeDemo();
           setAuthUser(user);
         }
       })
       .catch(() => {
         if (active) {
-          initializeDemo();
           setAuthUser(null);
         }
       })
@@ -145,12 +138,9 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Données de démo : rattache la file et les scripts de l'admin fictif
-  // à l'utilisateur réellement connecté.
   useEffect(() => {
     if (!authUser) return;
-    const adopted = adoptDemoOwner(stateRef.current, authUser.id);
-    const self: Member = {
+    const member: Member = {
       id: authUser.id,
       name: authUser.name ?? authUser.email ?? "Utilisateur",
       login: authUser.username,
@@ -160,18 +150,16 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       active: true,
       accountRole: authUser.role,
     };
-    const known = adopted.members.some((m) => m.id === authUser.id);
-    const next: State = {
-      ...adopted,
-      members: known
-        ? adopted.members.map((m) =>
-            m.id === authUser.id ? { ...m, ...self } : m,
-          )
-        : [...adopted.members, self],
+    const next = {
+      ...stateRef.current,
+      members: [
+        member,
+        ...stateRef.current.members.filter((entry) => entry.id !== member.id),
+      ],
     };
     stateRef.current = next;
     setState(next);
-  }, [authUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [authUser]);
 
   const login = async (username: string, password: string) => {
     const user = await signIn(username, password);
@@ -207,27 +195,25 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   const refreshTelegram = useCallback(async () => {
     if (!authUser?.id) return;
     try {
-      const [accounts, queueEntries] = await Promise.all([
+      const [accounts, queueEntries, models] = await Promise.all([
         getTelegramAccounts(),
         getTelegramQueue(),
+        getCreatorModels(),
       ]);
-      const synced = await Promise.all(
+      const dialogResults = await Promise.allSettled(
         accounts.map(async (account) => {
           const dialogs = await getTelegramDialogs(account.id);
           return dialogs.map((dialog) => ({
             id: `telegram:${account.id}:${dialog.peerId}`,
             telegramAccountId: account.id,
             telegramPeerId: dialog.peerId,
+            model: account.model,
             fan: dialog.title,
             unread: dialog.unreadCount,
             payer: false,
             isNew: false,
             inQueue: false,
-            modelId:
-              account.modelId ??
-              stateRef.current.activeModelId ??
-              stateRef.current.models[0]?.id ??
-              "",
+            modelId: account.modelId ?? "",
             spent: 0,
             messages: dialog.lastMessage
               ? [
@@ -249,6 +235,16 @@ export function CrmProvider({ children }: { children: ReactNode }) {
           }));
         }),
       );
+      const failedAccounts: string[] = [];
+      const synced = dialogResults.flatMap((result, index) => {
+        if (result.status === "fulfilled") return result.value;
+        failedAccounts.push(
+          accounts[index]?.displayName ??
+            accounts[index]?.phoneNumber ??
+            "un compte Telegram",
+        );
+        return [];
+      });
       const previous = new Map(
         stateRef.current.conversations.map((conversation) => [
           conversation.id,
@@ -281,6 +277,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       const next = mergeQueueAssignments(
         {
           ...stateRef.current,
+          models,
           conversations: [
             ...incoming,
             ...stateRef.current.conversations.filter(
@@ -294,7 +291,11 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       );
       stateRef.current = next;
       setState(next);
-      setError("");
+      setError(
+        failedAccounts.length
+          ? `Connexion impossible pour ${failedAccounts.join(", ")}. Vérifie le réseau Telegram puis actualise.`
+          : "",
+      );
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -316,7 +317,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     (fn: (current: State) => State) => {
       try {
         const next = fn(stateRef.current);
-        stateRef.current = { ...next, userId: authUser?.id ?? DEMO_ADMIN_ID };
+        stateRef.current = { ...next, userId: authUser?.id };
         setState(stateRef.current);
         setSaving(true);
         window.setTimeout(() => setSaving(false), 350);

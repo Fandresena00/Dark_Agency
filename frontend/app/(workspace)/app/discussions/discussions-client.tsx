@@ -48,10 +48,6 @@ export default function DiscussionsClient() {
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const previousScrollHeight = useRef<number | null>(null);
 
-  useEffect(() => {
-    window.dispatchEvent(new Event("telegram-accounts-updated"));
-  }, []);
-
   const mine = conversations.filter(
     (c) => c.inQueue && c.assignedTo === me?.id,
   );

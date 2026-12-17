@@ -27,6 +27,7 @@ const API_URL = (
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
+    signal: init?.signal ?? AbortSignal.timeout(20_000),
     credentials: "include",
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -214,7 +215,7 @@ export async function getTelegramMessageMedia(
 ) {
   const response = await fetch(
     `${API_URL}/telegram/${accountId}/dialogs/${encodeURIComponent(peerId)}/messages/${encodeURIComponent(messageId)}/media`,
-    { credentials: "include" },
+    { credentials: "include", signal: AbortSignal.timeout(20_000) },
   );
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
@@ -318,7 +319,11 @@ export async function getCurrentUser() {
 }
 
 export async function signOut() {
-  await request<{ success: boolean }>("/auth/logout", { method: "POST" });
+  try {
+    await request<{ success: boolean }>("/auth/logout", { method: "POST" });
+  } catch {
+    // Local logout must still complete when the API is unavailable.
+  }
 }
 
 export function getUsers() {

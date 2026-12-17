@@ -213,6 +213,15 @@ export class AuthService {
     });
   }
 
+  async logoutByRefreshToken(rawToken?: string) {
+    if (!rawToken) return;
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: hashToken(rawToken) },
+      select: { sessionId: true },
+    });
+    if (stored) await this.logout(stored.sessionId);
+  }
+
   async logoutAll(userId: string) {
     await this.prisma.session.updateMany({
       where: { userId, revokedAt: null },

@@ -12,8 +12,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { CurrentUser, Public } from './decorators/auth.decorators.js';
 import { AuthService } from './auth.service.js';
+import { CurrentUser, Public } from './decorators/auth.decorators.js';
 import { ChangePasswordDto, LoginDto } from './dto/auth.dto.js';
 import type { AuthenticatedUser } from './types/auth.types.js';
 import { durationInSeconds } from './utils/token.utils.js';
@@ -88,12 +88,16 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(HttpStatus.OK)
+  @Public()
   async logout(
-    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    await this.auth.logout(user.sessionId);
-    this.clearTokens(response);
+    try {
+      await this.auth.logoutByRefreshToken(request.cookies?.refresh_token);
+    } finally {
+      this.clearTokens(response);
+    }
     return { success: true };
   }
 

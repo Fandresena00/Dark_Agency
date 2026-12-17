@@ -19,10 +19,10 @@ export type Member = {
 export type ModelProfile = {
   id: string;
   name: string;
-  description?: string | undefined;
-  languages?: string | undefined;
-  availability?: string | undefined;
-  notes?: string | undefined;
+  description?: string | null | undefined;
+  languages?: string | null | undefined;
+  availability?: string | null | undefined;
+  notes?: string | null | undefined;
 };
 /** `url` : aperçu local ou URL du stockage. Absent = visuel de remplacement. */
 export type MediaAsset = {
@@ -65,6 +65,7 @@ export type Conversation = {
   queueEntryId?: string | undefined;
   isPinned?: boolean | undefined;
   modelId: string;
+  model?: ModelProfile | null | undefined;
   spent: number;
   messages: Message[];
   profileUrl?: string | undefined;
