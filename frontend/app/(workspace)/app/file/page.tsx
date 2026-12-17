@@ -1,9 +1,15 @@
 "use client";
 
 import { MediaAssetView } from "@/components/MediaAssetView";
-import { sendTelegramMessage } from "@/lib/auth";
+import {
+  recordTelegramQueueActivity,
+  removeTelegramQueueEntry,
+  sendTelegramMessage,
+  updateTelegramQueueEntry,
+} from "@/lib/auth";
 import {
   Avatar,
+  MAX_PINNED_QUEUE,
   MAX_QUEUE,
   MessageThread,
   QueueMeter,
@@ -33,6 +39,7 @@ import { cn } from "@/lib/utils";
 import {
   Images,
   ListTodo,
+  Pin,
   Plus,
   SendHorizontal,
   ShoppingBag,
@@ -52,7 +59,8 @@ import {
 const QUICK_PRICES = PACKS.filter((p) => p.price <= 60);
 
 export default function FilePage() {
-  const { conversations, models, media, scripts, me, set } = useCrm();
+  const { conversations, models, media, scripts, me, set, refreshQueue } =
+    useCrm();
   const queue = useMemo(
     () => conversations.filter((c) => c.inQueue && c.assignedTo === me?.id),
     [conversations, me?.id],
@@ -64,9 +72,11 @@ export default function FilePage() {
   const [paid, setPaid] = useState(true);
   const [price, setPrice] = useState("25");
   const [sendError, setSendError] = useState("");
+  const [queueError, setQueueError] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const previousScrollHeight = useRef<number | null>(null);
+  const lastActivitySentAt = useRef(0);
 
   const current = queue.find((c) => c.id === selected) ?? queue[0];
   const {
@@ -86,7 +96,9 @@ export default function FilePage() {
   const alreadySent = current
     ? sentMediaIds(current.messages)
     : new Set<string>();
-  const emptySlots = Math.max(0, MAX_QUEUE - queue.length);
+  const pinnedCount = queue.filter(
+    (conversation) => conversation.isPinned,
+  ).length;
   const priceValue = Number(price.replace(",", "."));
   const priceOk =
     Number.isFinite(priceValue) && priceValue > 0 && priceValue <= 1000;
@@ -101,6 +113,35 @@ export default function FilePage() {
       ),
     }));
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void refreshQueue(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshQueue]);
+
+  useEffect(() => {
+    if (!current?.queueEntryId) return;
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivitySentAt.current < 60_000) return;
+      lastActivitySentAt.current = now;
+      void recordTelegramQueueActivity(current.queueEntryId!).catch(
+        (failure: unknown) => {
+          setQueueError(
+            failure instanceof Error
+              ? failure.message
+              : "Impossible d’enregistrer l’activité dans Ma file.",
+          );
+        },
+      );
+    };
+    window.addEventListener("pointerdown", recordActivity, { passive: true });
+    window.addEventListener("keydown", recordActivity);
+    return () => {
+      window.removeEventListener("pointerdown", recordActivity);
+      window.removeEventListener("keydown", recordActivity);
+    };
+  }, [current?.queueEntryId]);
 
   useEffect(() => {
     if (current?.id && !loading) {
@@ -231,13 +272,41 @@ export default function FilePage() {
     });
   };
 
-  const remove = (id: string) => {
-    set((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === id ? { ...c, inQueue: false, assignedTo: undefined } : c,
-      ),
-    }));
+  const remove = async (conversationId: string, entryId?: string) => {
+    if (!entryId) return;
+    setQueueError("");
+    try {
+      await removeTelegramQueueEntry(entryId);
+      await refreshQueue();
+      if (selected === conversationId) setSelected(undefined);
+    } catch (failure) {
+      setQueueError(
+        failure instanceof Error
+          ? failure.message
+          : "Impossible de retirer cette conversation de Ma file.",
+      );
+    }
+  };
+
+  const togglePinned = async (entryId?: string, isPinned = false) => {
+    if (!entryId) return;
+    if (!isPinned && pinnedCount >= MAX_PINNED_QUEUE) {
+      setQueueError(
+        `Vous pouvez épingler au maximum ${MAX_PINNED_QUEUE} conversations.`,
+      );
+      return;
+    }
+    setQueueError("");
+    try {
+      await updateTelegramQueueEntry(entryId, !isPinned);
+      await refreshQueue();
+    } catch (failure) {
+      setQueueError(
+        failure instanceof Error
+          ? failure.message
+          : "Impossible de modifier l’épinglage.",
+      );
+    }
   };
 
   return (
@@ -252,10 +321,19 @@ export default function FilePage() {
             <ListTodo className="h-4 w-4 text-primary" />
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Conversations actuellement assignées
+            Jusqu’à 20 conversations · 5 épinglées au maximum
           </p>
           <QueueMeter used={queue.length} className="mt-3" />
         </div>
+
+        {queueError && (
+          <p
+            role="alert"
+            className="border-b px-4 py-2 text-sm text-destructive"
+          >
+            {queueError}
+          </p>
+        )}
 
         <div className="min-h-0 flex-1 space-y-1 overflow-auto p-2">
           {!queue.length && (
@@ -316,7 +394,34 @@ export default function FilePage() {
                   </div>
                 </button>
                 <button
-                  onClick={() => remove(c.id)}
+                  onClick={() =>
+                    void togglePinned(c.queueEntryId, Boolean(c.isPinned))
+                  }
+                  aria-label={
+                    c.isPinned ? `Désépingler ${c.fan}` : `Épingler ${c.fan}`
+                  }
+                  title={
+                    c.isPinned
+                      ? "Désépingler"
+                      : pinnedCount >= MAX_PINNED_QUEUE
+                        ? "Limite de 5 épinglées atteinte"
+                        : "Épingler"
+                  }
+                  disabled={!c.isPinned && pinnedCount >= MAX_PINNED_QUEUE}
+                  className={cn(
+                    "mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40",
+                    c.isPinned
+                      ? "text-primary"
+                      : "hidden text-muted-foreground group-hover:flex hover:bg-white/10 hover:text-foreground focus-visible:flex",
+                  )}
+                >
+                  <Pin
+                    className="h-4 w-4"
+                    fill={c.isPinned ? "currentColor" : "none"}
+                  />
+                </button>
+                <button
+                  onClick={() => void remove(c.id, c.queueEntryId)}
                   aria-label={`Retirer ${c.fan} de ma file`}
                   className="mr-2 hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover:flex hover:bg-white/10 hover:text-foreground focus-visible:flex"
                 >
@@ -326,18 +431,17 @@ export default function FilePage() {
             );
           })}
 
-          {Array.from({ length: emptySlots }, (_, i) => (
+          {queue.length < MAX_QUEUE && (
             <Link
-              key={`slot-${i}`}
               href="/app/discussions"
               className="flex items-center gap-3 rounded-xl border border-dashed px-3 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
             >
               <span className="flex h-[42px] w-[42px] items-center justify-center rounded-full bg-secondary">
                 <Plus className="h-4 w-4" />
               </span>
-              Place libre
+              Ajouter une conversation
             </Link>
-          ))}
+          )}
         </div>
       </aside>
 

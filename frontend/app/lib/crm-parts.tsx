@@ -4,7 +4,8 @@ import type { Conversation, MediaAsset, Message } from "@/lib/crm-store";
 import { cn } from "@/lib/utils";
 import { Lock, LockOpen } from "lucide-react";
 
-export const MAX_QUEUE = 5;
+export const MAX_QUEUE = 20;
+export const MAX_PINNED_QUEUE = 5;
 
 /** Teinte stable par nom, volontairement limitée à la famille bleu → violet de la marque. */
 function hue(name: string) {
@@ -91,7 +92,7 @@ export function formatAt(at: number) {
   return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" });
 }
 
-/** Cinq segments = cinq places. Lisible d'un coup d'œil. */
+/** Barre compacte qui reste lisible pour une file de vingt places. */
 export function QueueMeter({
   used,
   className,
@@ -108,20 +109,14 @@ export function QueueMeter({
       aria-valuenow={used}
       aria-label="Places utilisées dans ma file"
     >
-      <div className="flex gap-1">
-        {Array.from({ length: MAX_QUEUE }, (_, i) => (
-          <span
-            key={i}
-            className={cn(
-              "h-1.5 w-5 rounded-full transition-colors duration-300",
-              i < used
-                ? used >= MAX_QUEUE
-                  ? "bg-amber-400"
-                  : "bg-primary"
-                : "bg-white/10",
-            )}
-          />
-        ))}
+      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
+        <span
+          className={cn(
+            "block h-full rounded-full transition-[width] duration-300",
+            used >= MAX_QUEUE ? "bg-amber-400" : "bg-primary",
+          )}
+          style={{ width: `${Math.min(100, (used / MAX_QUEUE) * 100)}%` }}
+        />
       </div>
       <span className="text-xs text-muted-foreground tabular-nums">
         {used}/{MAX_QUEUE}

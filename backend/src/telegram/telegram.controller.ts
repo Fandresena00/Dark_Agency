@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -14,6 +15,8 @@ import { CurrentUser, Roles } from '../auth/decorators/auth.decorators.js';
 import type { AuthenticatedUser } from '../auth/types/auth.types.js';
 import { UserRole } from '../generated/prisma/enums.js';
 import {
+  AddTelegramQueueEntryDto,
+  PinTelegramQueueEntryDto,
   TelegramSendMessageDto,
   TelegramStartLoginDto,
   TelegramTwoFactorDto,
@@ -30,6 +33,49 @@ export class TelegramController {
   @Get('accounts')
   accounts(@CurrentUser() user: AuthenticatedUser) {
     return this.telegram.listAccounts(user.id, user.role);
+  }
+
+  @Get('queue')
+  queue(@CurrentUser() user: AuthenticatedUser) {
+    return this.telegram.listQueueEntries(user.id, user.role);
+  }
+
+  @Post('queue')
+  addToQueue(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: AddTelegramQueueEntryDto,
+  ) {
+    return this.telegram.addQueueEntry(
+      body.socialMediaId,
+      body.peerId,
+      user.id,
+      user.role,
+    );
+  }
+
+  @Patch('queue/:entryId')
+  pinQueueEntry(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('entryId', ParseUUIDPipe) entryId: string,
+    @Body() body: PinTelegramQueueEntryDto,
+  ) {
+    return this.telegram.setQueueEntryPinned(entryId, user.id, body.isPinned);
+  }
+
+  @Post('queue/:entryId/activity')
+  recordQueueActivity(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('entryId', ParseUUIDPipe) entryId: string,
+  ) {
+    return this.telegram.recordQueueActivity(entryId, user.id);
+  }
+
+  @Delete('queue/:entryId')
+  removeQueueEntry(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('entryId', ParseUUIDPipe) entryId: string,
+  ) {
+    return this.telegram.removeQueueEntry(entryId, user.id);
   }
 
   @Post('login/start')

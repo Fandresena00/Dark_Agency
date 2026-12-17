@@ -1,8 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
+  NotFoundException,
   OnModuleDestroy,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -10,8 +14,14 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { Api } from 'teleproto/tl';
+import type { Prisma } from '../generated/prisma/client.js';
 import { UserRole } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+
+const MAX_QUEUE_ENTRIES = 20;
+const MAX_PINNED_QUEUE_ENTRIES = 5;
+const QUEUE_IDLE_MS = 30 * 60_000;
+const QUEUE_CLEANUP_INTERVAL_MS = 60_000;
 
 interface PendingLogin {
   addedById: string;
@@ -25,14 +35,28 @@ interface PendingLogin {
 }
 
 @Injectable()
-export class TelegramService implements OnModuleDestroy {
+export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly pendingLogins = new Map<string, PendingLogin>();
   private readonly clients = new Map<string, TelegramClient>();
+  private readonly logger = new Logger(TelegramService.name);
+  private cleanupTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {}
+
+  onModuleInit() {
+    void this.pruneExpiredQueueEntries().catch((error: unknown) =>
+      this.logger.error('Initial Telegram queue cleanup failed.', error),
+    );
+    this.cleanupTimer = setInterval(() => {
+      void this.pruneExpiredQueueEntries().catch((error: unknown) =>
+        this.logger.error('Telegram queue cleanup failed.', error),
+      );
+    }, QUEUE_CLEANUP_INTERVAL_MS);
+    this.cleanupTimer.unref();
+  }
 
   async listAccounts(userId: string, role: UserRole) {
     const isAdmin = role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
@@ -224,6 +248,166 @@ export class TelegramService implements OnModuleDestroy {
     }));
   }
 
+  async listQueueEntries(userId: string, role: UserRole) {
+    await this.pruneExpiredQueueEntries();
+    const isAdmin = role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
+    const accountVisibility = isAdmin
+      ? {}
+      : {
+          OR: [
+            { restrictedAccess: false },
+            { addedById: userId },
+            { accessGrants: { some: { userId } } },
+          ],
+        };
+    return this.prisma.telegramQueueEntry.findMany({
+      where: { socialMedia: { is: accountVisibility } },
+      select: {
+        id: true,
+        userId: true,
+        socialMediaId: true,
+        peerId: true,
+        isPinned: true,
+        lastActivityAt: true,
+        createdAt: true,
+        user: { select: { id: true, username: true, name: true, role: true } },
+      },
+      orderBy: [{ isPinned: 'desc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  async addQueueEntry(
+    socialMediaId: string,
+    peerId: string,
+    userId: string,
+    role: UserRole,
+  ) {
+    await this.assertAccess(socialMediaId, userId, role);
+    const normalizedPeerId = peerId.trim();
+    if (!normalizedPeerId || normalizedPeerId.length > 100) {
+      throw new BadRequestException('Identifiant de conversation invalide.');
+    }
+
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        await this.lockUserQueue(transaction, userId);
+        await transaction.telegramQueueEntry.deleteMany({
+          where: {
+            userId,
+            isPinned: false,
+            lastActivityAt: { lte: this.queueExpiryCutoff() },
+          },
+        });
+
+        const existing = await transaction.telegramQueueEntry.findUnique({
+          where: {
+            socialMediaId_peerId: {
+              socialMediaId,
+              peerId: normalizedPeerId,
+            },
+          },
+        });
+        if (existing) {
+          if (existing.userId === userId) return existing;
+          throw new ConflictException(
+            'Cette conversation est déjà dans la file d’un autre utilisateur.',
+          );
+        }
+
+        const count = await transaction.telegramQueueEntry.count({
+          where: { userId },
+        });
+        if (count >= MAX_QUEUE_ENTRIES) {
+          throw new ConflictException(
+            `La file est limitée à ${MAX_QUEUE_ENTRIES} conversations.`,
+          );
+        }
+
+        return transaction.telegramQueueEntry.create({
+          data: { userId, socialMediaId, peerId: normalizedPeerId },
+        });
+      });
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'Cette conversation est déjà dans une file.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async setQueueEntryPinned(
+    entryId: string,
+    userId: string,
+    isPinned: boolean,
+  ) {
+    return this.prisma.$transaction(async (transaction) => {
+      await this.lockUserQueue(transaction, userId);
+      await transaction.telegramQueueEntry.deleteMany({
+        where: {
+          userId,
+          isPinned: false,
+          lastActivityAt: { lte: this.queueExpiryCutoff() },
+        },
+      });
+
+      const entry = await transaction.telegramQueueEntry.findUnique({
+        where: { id: entryId },
+      });
+      if (!entry || entry.userId !== userId) {
+        throw new NotFoundException('Cette entrée de file est introuvable.');
+      }
+      if (entry.isPinned === isPinned) return entry;
+
+      if (isPinned) {
+        const pinnedCount = await transaction.telegramQueueEntry.count({
+          where: { userId, isPinned: true },
+        });
+        if (pinnedCount >= MAX_PINNED_QUEUE_ENTRIES) {
+          throw new ConflictException(
+            `Vous pouvez épingler au maximum ${MAX_PINNED_QUEUE_ENTRIES} conversations.`,
+          );
+        }
+      }
+
+      return transaction.telegramQueueEntry.update({
+        where: { id: entryId },
+        data: { isPinned, lastActivityAt: new Date() },
+      });
+    });
+  }
+
+  async removeQueueEntry(entryId: string, userId: string) {
+    const result = await this.prisma.telegramQueueEntry.deleteMany({
+      where: { id: entryId, userId },
+    });
+    if (!result.count) {
+      throw new NotFoundException('Cette entrée de file est introuvable.');
+    }
+    return { removed: true };
+  }
+
+  async recordQueueActivity(entryId: string, userId: string) {
+    const result = await this.prisma.telegramQueueEntry.updateMany({
+      where: {
+        id: entryId,
+        userId,
+        OR: [
+          { isPinned: true },
+          { lastActivityAt: { gt: this.queueExpiryCutoff() } },
+        ],
+      },
+      data: { lastActivityAt: new Date() },
+    });
+    return { active: result.count > 0 };
+  }
+
   async getMessages(
     socialMediaId: string,
     userId: string,
@@ -238,6 +422,7 @@ export class TelegramService implements OnModuleDestroy {
       limit: Math.min(100, Math.max(1, requestedLimit)),
       offsetId: beforeId ?? 0,
     });
+    await this.touchQueueActivity(userId, socialMediaId, peerId);
     return messages.map((message) => ({
       id: message.id,
       text: message.message ?? '',
@@ -258,6 +443,7 @@ export class TelegramService implements OnModuleDestroy {
     const client = await this.getClient(socialMediaId, userId, role);
     const peer = await this.resolvePeer(client, peerId);
     const message = await client.sendMessage(peer, { message: text });
+    await this.touchQueueActivity(userId, socialMediaId, peerId);
     return {
       id: message.id,
       text: message.message ?? '',
@@ -370,6 +556,7 @@ export class TelegramService implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
     for (const pendingUserId of this.pendingLogins.keys()) {
       await this.clearPending(pendingUserId);
     }
@@ -379,6 +566,47 @@ export class TelegramService implements OnModuleDestroy {
       ),
     );
     this.clients.clear();
+  }
+
+  private queueExpiryCutoff() {
+    return new Date(Date.now() - QUEUE_IDLE_MS);
+  }
+
+  private async pruneExpiredQueueEntries() {
+    await this.prisma.telegramQueueEntry.deleteMany({
+      where: {
+        isPinned: false,
+        lastActivityAt: { lte: this.queueExpiryCutoff() },
+      },
+    });
+  }
+
+  private async lockUserQueue(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+  ) {
+    await transaction.$queryRaw`
+      SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR UPDATE
+    `;
+  }
+
+  private async touchQueueActivity(
+    userId: string,
+    socialMediaId: string,
+    peerId: string,
+  ) {
+    await this.prisma.telegramQueueEntry.updateMany({
+      where: {
+        userId,
+        socialMediaId,
+        peerId,
+        OR: [
+          { isPinned: true },
+          { lastActivityAt: { gt: this.queueExpiryCutoff() } },
+        ],
+      },
+      data: { lastActivityAt: new Date() },
+    });
   }
 
   private async saveAccount(pending: PendingLogin, telegramUser: Api.TypeUser) {

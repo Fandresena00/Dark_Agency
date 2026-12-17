@@ -13,10 +13,12 @@ import {
   getCurrentUser,
   getTelegramAccounts,
   getTelegramDialogs,
+  getTelegramQueue,
   signIn,
   signOut,
   type AccountRole,
   type AuthUser,
+  type TelegramQueueEntry,
 } from "./auth";
 import { emptyState, type Member, type State } from "./crm-types";
 import { DEMO_ADMIN_ID, adoptDemoOwner, buildDemoState } from "./demo-data";
@@ -58,10 +60,53 @@ type Ctx = State & {
   saving: boolean;
   error: string;
   refresh: () => Promise<void>;
+  refreshQueue: () => Promise<void>;
   refreshTelegram: () => Promise<void>;
 };
 
 const C = createContext<Ctx | null>(null);
+
+function mergeQueueAssignments(
+  state: State,
+  entries: TelegramQueueEntry[],
+): State {
+  const assignments = new Map(
+    entries.map((entry) => [
+      `telegram:${entry.socialMediaId}:${entry.peerId}`,
+      entry,
+    ]),
+  );
+  const owners = new Map(state.members.map((member) => [member.id, member]));
+  for (const entry of entries) {
+    owners.set(entry.user.id, {
+      id: entry.user.id,
+      name: entry.user.name ?? entry.user.username,
+      login: entry.user.username,
+      role: ["SUPER_ADMIN", "ADMIN", "MANAGER"].includes(entry.user.role)
+        ? "admin"
+        : "agent",
+      active: true,
+      accountRole: entry.user.role,
+    });
+  }
+  return {
+    ...state,
+    members: [...owners.values()],
+    conversations: state.conversations.map((conversation) => {
+      if (!conversation.telegramAccountId || !conversation.telegramPeerId) {
+        return conversation;
+      }
+      const assignment = assignments.get(conversation.id);
+      return {
+        ...conversation,
+        inQueue: Boolean(assignment),
+        assignedTo: assignment?.userId,
+        queueEntryId: assignment?.id,
+        isPinned: assignment?.isPinned ?? false,
+      };
+    }),
+  };
+}
 
 export function CrmProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(emptyState);
@@ -143,10 +188,29 @@ export function CrmProvider({ children }: { children: ReactNode }) {
 
   const refresh = async () => setState({ ...stateRef.current });
 
+  const refreshQueue = useCallback(async () => {
+    if (!authUser?.id) return;
+    try {
+      const entries = await getTelegramQueue();
+      const next = mergeQueueAssignments(stateRef.current, entries);
+      stateRef.current = next;
+      setState(next);
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Impossible de récupérer Ma file.",
+      );
+    }
+  }, [authUser]);
+
   const refreshTelegram = useCallback(async () => {
     if (!authUser?.id) return;
     try {
-      const accounts = await getTelegramAccounts();
+      const [accounts, queueEntries] = await Promise.all([
+        getTelegramAccounts(),
+        getTelegramQueue(),
+      ]);
       const synced = await Promise.all(
         accounts.map(async (account) => {
           const dialogs = await getTelegramDialogs(account.id);
@@ -200,8 +264,6 @@ export function CrmProvider({ children }: { children: ReactNode }) {
           : conversation.messages;
         return {
           ...conversation,
-          inQueue: existing.inQueue,
-          assignedTo: existing.assignedTo,
           spent: existing.spent,
           messages,
         };
@@ -209,17 +271,20 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       const incomingIds = new Set(
         incoming.map((conversation) => conversation.id),
       );
-      const next = {
-        ...stateRef.current,
-        conversations: [
-          ...incoming,
-          ...stateRef.current.conversations.filter(
-            (conversation) =>
-              !conversation.telegramAccountId ||
-              !incomingIds.has(conversation.id),
-          ),
-        ],
-      };
+      const next = mergeQueueAssignments(
+        {
+          ...stateRef.current,
+          conversations: [
+            ...incoming,
+            ...stateRef.current.conversations.filter(
+              (conversation) =>
+                !conversation.telegramAccountId ||
+                !incomingIds.has(conversation.id),
+            ),
+          ],
+        },
+        queueEntries,
+      );
       stateRef.current = next;
       setState(next);
       setError("");
@@ -290,6 +355,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
         saving,
         error,
         refresh,
+        refreshQueue,
         refreshTelegram,
       }}
     >

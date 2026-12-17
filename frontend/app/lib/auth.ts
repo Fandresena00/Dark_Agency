@@ -94,6 +94,17 @@ export type TelegramMessage = {
   replyToMessageId: number | null;
 };
 
+export type TelegramQueueEntry = {
+  id: string;
+  userId: string;
+  socialMediaId: string;
+  peerId: string;
+  isPinned: boolean;
+  lastActivityAt: string;
+  createdAt: string;
+  user: Pick<AuthUser, "id" | "username" | "name" | "role">;
+};
+
 type TelegramLoginResult = {
   connected: boolean;
   requiresPassword?: boolean;
@@ -145,6 +156,36 @@ export function updateTelegramAccountModel(id: string, modelId: string) {
 
 export function getTelegramDialogs(id: string) {
   return request<TelegramDialog[]>(`/telegram/${id}/dialogs`);
+}
+
+export function getTelegramQueue() {
+  return request<TelegramQueueEntry[]>("/telegram/queue");
+}
+
+export function addTelegramQueueEntry(socialMediaId: string, peerId: string) {
+  return request<TelegramQueueEntry>("/telegram/queue", {
+    method: "POST",
+    body: JSON.stringify({ socialMediaId, peerId }),
+  });
+}
+
+export function updateTelegramQueueEntry(id: string, isPinned: boolean) {
+  return request<TelegramQueueEntry>(`/telegram/queue/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ isPinned }),
+  });
+}
+
+export function recordTelegramQueueActivity(id: string) {
+  return request<{ active: boolean }>(`/telegram/queue/${id}/activity`, {
+    method: "POST",
+  });
+}
+
+export function removeTelegramQueueEntry(id: string) {
+  return request<{ removed: boolean }>(`/telegram/queue/${id}`, {
+    method: "DELETE",
+  });
 }
 
 export function getTelegramMessages(

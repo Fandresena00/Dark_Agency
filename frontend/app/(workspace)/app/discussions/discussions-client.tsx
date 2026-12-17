@@ -2,6 +2,7 @@
 
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
+import { addTelegramQueueEntry } from "@/lib/auth";
 import {
   Avatar,
   MAX_QUEUE,
@@ -35,12 +36,15 @@ export default function DiscussionsClient() {
     media,
     me,
     set,
+    refreshQueue,
     refreshTelegram,
     authLoading,
   } = useCrm();
   const [selected, setSelected] = useState<string>();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [queueError, setQueueError] = useState("");
+  const [addingToQueue, setAddingToQueue] = useState(false);
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const previousScrollHeight = useRef<number | null>(null);
 
@@ -103,14 +107,25 @@ export default function DiscussionsClient() {
     }
   }, [current?.id, loading]);
 
-  const addToQueue = (id: string) => {
-    if (!me || full) return;
-    set((state) => ({
-      ...state,
-      conversations: state.conversations.map((item) =>
-        item.id === id ? { ...item, inQueue: true, assignedTo: me.id } : item,
-      ),
-    }));
+  const addToQueue = async () => {
+    if (!current?.telegramAccountId || !current.telegramPeerId || full) return;
+    setQueueError("");
+    setAddingToQueue(true);
+    try {
+      await addTelegramQueueEntry(
+        current.telegramAccountId,
+        current.telegramPeerId,
+      );
+      await refreshQueue();
+    } catch (failure) {
+      setQueueError(
+        failure instanceof Error
+          ? failure.message
+          : "Impossible d’ajouter cette conversation à Ma file.",
+      );
+    } finally {
+      setAddingToQueue(false);
+    }
   };
 
   const tabs: { key: Filter; label: string }[] = [
@@ -145,6 +160,11 @@ export default function DiscussionsClient() {
           </Link>
         </div>
       </PageHead>
+      {queueError && (
+        <p role="alert" className="border-b px-5 py-2 text-sm text-destructive">
+          {queueError}
+        </p>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {/* ------------------------------ Liste ------------------------------ */}
@@ -289,11 +309,15 @@ export default function DiscussionsClient() {
                   </span>
                 ) : (
                   <Button
-                    disabled={full || !me}
-                    onClick={() => addToQueue(current.id)}
-                    title={full ? "Ta file est pleine (5/5)" : undefined}
+                    disabled={full || !me || addingToQueue}
+                    onClick={() => void addToQueue()}
+                    title={full ? "Ta file est pleine (20/20)" : undefined}
                   >
-                    {full ? "File pleine (5/5)" : "Ajouter à ma file"}
+                    {addingToQueue
+                      ? "Ajout…"
+                      : full
+                        ? "File pleine (20/20)"
+                        : "Ajouter à ma file"}
                   </Button>
                 )}
               </div>

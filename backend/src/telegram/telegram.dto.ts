@@ -1,6 +1,7 @@
 import {
   IsArray,
   IsBoolean,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -58,6 +59,21 @@ export class TelegramSendMessageDto {
   @MinLength(1)
   @MaxLength(4096)
   message!: string;
+}
+
+export class AddTelegramQueueEntryDto {
+  @IsUUID('4')
+  socialMediaId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  peerId!: string;
+}
+
+export class PinTelegramQueueEntryDto {
+  @IsBoolean()
+  isPinned!: boolean;
 }
 
 export class UpdateSocialMediaAccessDto {

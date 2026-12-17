@@ -35,6 +35,7 @@ model User {
   updatedAt             DateTime         @updatedAt @db.Timestamptz(6)
   sessions              Session[]
   addedSocialMedia      SocialMedia[]
+  telegramQueueEntries  TelegramQueueEntry[]
   socialMediaAccess     SocialMediaAccess[]
   grantedSocialMedia    SocialMediaAccess[] @relation("SocialMediaGrantor")
   userPermissions       UserPermission[]
@@ -56,6 +57,7 @@ model SocialMedia {
   sessionEncrypted String             @db.Text
   restrictedAccess Boolean            @default(false)
   accessGrants     SocialMediaAccess[]
+  queueEntries     TelegramQueueEntry[]
   createdAt        DateTime           @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime           @updatedAt @db.Timestamptz(6)
 
@@ -87,6 +89,22 @@ model SocialMediaAccess {
 
   @@id([socialMediaId, userId])
   @@index([userId])
+}
+
+model TelegramQueueEntry {
+  id             String      @id @default(uuid()) @db.Uuid
+  userId         String      @db.Uuid
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  socialMediaId  String      @db.Uuid
+  socialMedia    SocialMedia @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  peerId         String      @db.VarChar(100)
+  isPinned       Boolean     @default(false)
+  lastActivityAt DateTime    @default(now()) @db.Timestamptz(6)
+  createdAt      DateTime    @default(now()) @db.Timestamptz(6)
+
+  @@unique([socialMediaId, peerId])
+  @@index([userId, lastActivityAt])
+  @@index([userId, isPinned])
 }
 
 model Session {

@@ -56,6 +56,8 @@ export type Conversation = {
   isNew: boolean;
   inQueue: boolean;
   assignedTo?: string | undefined;
+  queueEntryId?: string | undefined;
+  isPinned?: boolean | undefined;
   modelId: string;
   spent: number;
   messages: Message[];
