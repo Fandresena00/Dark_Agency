@@ -10,7 +10,6 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
@@ -19,6 +18,10 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { UserRole } from '../generated/prisma/enums.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  decryptTelegramSession,
+  encryptTelegramSession,
+} from './telegram-session-crypto.js';
 
 const MAX_QUEUE_ENTRIES = 20;
 const MAX_PINNED_QUEUE_ENTRIES = 5;
@@ -583,7 +586,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     let client = this.clients.get(socialMediaId);
     if (!client) {
       client = this.createClient(
-        new StringSession(this.decrypt(account.sessionEncrypted)),
+        new StringSession(
+          decryptTelegramSession(this.config, account.sessionEncrypted),
+        ),
       );
       await client.connect();
     }
@@ -750,7 +755,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         'La session Telegram n’a pas pu être sérialisée.',
       );
     }
-    const encryptedSession = this.encrypt(serializedSession);
+    const encryptedSession = encryptTelegramSession(this.config, serializedSession);
     const telegramUserId =
       'id' in telegramUser ? telegramUser.id.toString() : null;
     if (telegramUserId) {
@@ -796,7 +801,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Aucun compte Telegram connecté.');
 
     const client = this.createClient(
-      new StringSession(this.decrypt(account.sessionEncrypted)),
+      new StringSession(
+        decryptTelegramSession(this.config, account.sessionEncrypted),
+      ),
     );
     try {
       await client.connect();
@@ -899,67 +906,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     clearTimeout(pending.timer);
     this.pendingLogins.delete(userId);
     await pending.client.disconnect().catch(() => undefined);
-  }
-
-  private encrypt(value: string) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.encryptionKey(), iv);
-    const encrypted = Buffer.concat([
-      cipher.update(value, 'utf8'),
-      cipher.final(),
-    ]);
-    return [iv, cipher.getAuthTag(), encrypted]
-      .map((part) => part.toString('base64url'))
-      .join('.');
-  }
-
-  private decrypt(value: string) {
-    const [iv, authTag, encrypted] = value
-      .split('.')
-      .map((part) => Buffer.from(part, 'base64url'));
-    if (
-      !iv ||
-      !authTag ||
-      !encrypted ||
-      iv.length !== 12 ||
-      authTag.length !== 16
-    ) {
-      throw new ServiceUnavailableException(
-        'Session Telegram stockée invalide.',
-      );
-    }
-    try {
-      const decipher = createDecipheriv(
-        'aes-256-gcm',
-        this.encryptionKey(),
-        iv,
-      );
-      decipher.setAuthTag(authTag);
-      return Buffer.concat([
-        decipher.update(encrypted),
-        decipher.final(),
-      ]).toString('utf8');
-    } catch {
-      throw new ServiceUnavailableException(
-        'Impossible de déchiffrer la session Telegram. Vérifiez TELEGRAM_SESSION_KEY.',
-      );
-    }
-  }
-
-  private encryptionKey() {
-    const configuredKey = this.config.get<string>('TELEGRAM_SESSION_KEY');
-    if (!configuredKey) {
-      throw new ServiceUnavailableException(
-        'Configurez TELEGRAM_SESSION_KEY avec une clé aléatoire de 32 octets encodée en base64.',
-      );
-    }
-    const key = Buffer.from(configuredKey, 'base64');
-    if (key.length !== 32) {
-      throw new ServiceUnavailableException(
-        'TELEGRAM_SESSION_KEY doit décoder exactement 32 octets.',
-      );
-    }
-    return key;
   }
 
   private telegramUser(user: Api.TypeUser) {

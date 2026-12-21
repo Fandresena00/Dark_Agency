@@ -40,6 +40,29 @@ enum MediaKind {
   VIDEO
 }
 
+enum TelegramSyncStatus {
+  DISCONNECTED
+  CONNECTING
+  SYNCING
+  READY
+  DEGRADED
+  AUTH_REQUIRED
+}
+
+enum TelegramConversationKind {
+  USER
+  GROUP
+  CHANNEL
+  UNKNOWN
+}
+
+enum TelegramOutboundMessageStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+}
+
 model User {
   id                    String           @id @default(uuid()) @db.Uuid
   username              String           @unique
@@ -75,21 +98,24 @@ model User {
 }
 
 model SocialMedia {
-  id               String             @id @default(uuid()) @db.Uuid
-  platform         SocialPlatform     @default(TELEGRAM)
-  addedById        String             @db.Uuid
-  addedBy          User               @relation(fields: [addedById], references: [id], onDelete: Cascade)
-  displayName      String?
-  phoneNumber      String
-  telegramUserId   String?
-  modelId          String?            @unique @db.Uuid
-  model            CreatorModel?      @relation(fields: [modelId], references: [id], onDelete: SetNull)
-  sessionEncrypted String             @db.Text
-  restrictedAccess Boolean            @default(false)
-  accessGrants     SocialMediaAccess[]
-  queueEntries     TelegramQueueEntry[]
-  createdAt        DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime           @updatedAt @db.Timestamptz(6)
+  id                       String                    @id @default(uuid()) @db.Uuid
+  platform                 SocialPlatform            @default(TELEGRAM)
+  addedById                String                    @db.Uuid
+  addedBy                  User                      @relation(fields: [addedById], references: [id], onDelete: Cascade)
+  displayName              String?
+  phoneNumber              String
+  telegramUserId           String?
+  modelId                  String?                   @unique @db.Uuid
+  model                    CreatorModel?             @relation(fields: [modelId], references: [id], onDelete: SetNull)
+  sessionEncrypted         String                    @db.Text
+  restrictedAccess         Boolean                   @default(false)
+  accessGrants             SocialMediaAccess[]
+  queueEntries             TelegramQueueEntry[]
+  telegramSync             TelegramAccountSync?
+  telegramConversations    TelegramConversation[]
+  telegramOutboundMessages TelegramOutboundMessage[]
+  createdAt                DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime                  @updatedAt @db.Timestamptz(6)
 
   @@index([platform])
   @@index([addedById])
@@ -137,6 +163,95 @@ model TelegramQueueEntry {
   @@unique([socialMediaId, peerId])
   @@index([userId, lastActivityAt])
   @@index([userId, isPinned])
+}
+
+/// Durable operational state for the Telegram worker. It is observability and
+/// recovery metadata, not a distributed lock: ownership uses PostgreSQL
+/// advisory locks held by the worker process.
+model TelegramAccountSync {
+  socialMediaId         String             @id @db.Uuid
+  socialMedia           SocialMedia        @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  status                TelegramSyncStatus @default(DISCONNECTED)
+  lastConnectedAt       DateTime?          @db.Timestamptz(6)
+  lastDisconnectedAt    DateTime?          @db.Timestamptz(6)
+  lastSuccessfulSyncAt  DateTime?          @db.Timestamptz(6)
+  lastUpdateAt          DateTime?          @db.Timestamptz(6)
+  lastError             String?            @db.Text
+  lastErrorAt           DateTime?          @db.Timestamptz(6)
+  createdAt             DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime           @updatedAt @db.Timestamptz(6)
+
+  @@index([status, updatedAt])
+}
+
+/// A locally known Telegram dialog. Rows are created from updates, targeted
+/// history retrieval, or an explicit dialog refresh; startup never imports all
+/// Telegram history.
+model TelegramConversation {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  socialMediaId         String                   @db.Uuid
+  socialMedia           SocialMedia              @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  telegramPeerId        String                   @db.VarChar(100)
+  title                 String?
+  username              String?
+  kind                  TelegramConversationKind @default(UNKNOWN)
+  lastTelegramMessageId Int?
+  lastMessageAt         DateTime?                @db.Timestamptz(6)
+  messages              TelegramMessage[]
+  outboundMessages      TelegramOutboundMessage[]
+  createdAt             DateTime                 @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @db.Timestamptz(6)
+
+  @@unique([socialMediaId, telegramPeerId])
+  @@index([socialMediaId, lastMessageAt])
+}
+
+/// Idempotent local projection of a Telegram message. Media remains on
+/// Telegram; only metadata required to render and retrieve it is stored here.
+model TelegramMessage {
+  id                       String               @id @default(uuid()) @db.Uuid
+  conversationId           String               @db.Uuid
+  conversation             TelegramConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  telegramMessageId        Int
+  senderTelegramId         String?
+  outgoing                 Boolean              @default(false)
+  text                     String               @default("") @db.Text
+  sentAt                   DateTime             @db.Timestamptz(6)
+  editedAt                 DateTime?            @db.Timestamptz(6)
+  deletedAt                DateTime?            @db.Timestamptz(6)
+  replyToTelegramMessageId Int?
+  mediaType                String?              @db.VarChar(32)
+  mediaMimeType            String?              @db.VarChar(120)
+  rawMetadata              Json?
+  createdAt                DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime             @updatedAt @db.Timestamptz(6)
+
+  @@unique([conversationId, telegramMessageId])
+  @@index([conversationId, sentAt, telegramMessageId])
+  @@index([deletedAt])
+}
+
+/// Persistent command state for outbound messages. PgBoss jobs carry only this
+/// row's id, allowing retries without relying on queue payload durability.
+model TelegramOutboundMessage {
+  id                String                        @id @default(uuid()) @db.Uuid
+  socialMediaId     String                        @db.Uuid
+  socialMedia       SocialMedia                   @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  conversationId    String                        @db.Uuid
+  conversation      TelegramConversation          @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  clientRequestId   String                        @db.VarChar(100)
+  text              String                        @db.Text
+  status            TelegramOutboundMessageStatus @default(PENDING)
+  telegramMessageId Int?
+  failureReason     String?                       @db.Text
+  attemptCount      Int                           @default(0)
+  lastAttemptAt     DateTime?                     @db.Timestamptz(6)
+  createdAt         DateTime                      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime                      @updatedAt @db.Timestamptz(6)
+
+  @@unique([socialMediaId, clientRequestId])
+  @@index([status, createdAt])
+  @@index([conversationId, createdAt])
 }
 
 model CrmScript {
