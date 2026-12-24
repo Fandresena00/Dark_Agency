@@ -102,6 +102,12 @@ export type WorkspaceMedia = {
   url: string;
 };
 
+export type PpvPrice = { id: string; mediaId: string; chatterId: string; priceUsd: string; isActive: boolean };
+export type PpvOrder = { id: string; socialMediaId: string; conversationId: string; mediaId: string; chatterId: string; priceUsd: string; status: "PENDING" | "PAID" | "EXPIRED" | "CANCELLED"; createdAt: string; unlockedAt: string | null; media?: { id: string; name: string }; payments?: Payment[] };
+export type Payment = { id: string; orderId: string | null; provider: "NOWPAYMENTS"; status: string; providerInvoiceId: string | null; providerPaymentId: string | null; invoiceUrl: string | null; amountUsd: string; cryptoCurrency: string | null; cryptoPaid: string | null; netReceivedAmount: string | null; netReceivedCurrency: string | null; transactionHash: string | null; providerCreatedAt: string | null; providerUpdatedAt: string | null; expiresAt: string | null; isHistoricalImport: boolean; createdAt: string; updatedAt: string; order?: PpvOrder & { chatter?: Pick<AuthUser, "id" | "username" | "name">; conversation?: { id: string; title: string | null; username: string | null; telegramPeerId: string }; media?: { id: string; name: string } } };
+export type PaymentPage = { items: Payment[]; total: number; page: number; limit: number };
+export type PaymentSyncRun = { id: string; provider: "NOWPAYMENTS"; kind: string; status: "RUNNING" | "COMPLETED" | "FAILED"; windowStart: string; windowEnd: string; currentPage: number; importedCount: number; lastError: string | null; completedAt: string | null; createdAt: string };
+
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"
 ).replace(/\/$/, "");
@@ -154,6 +160,7 @@ export type CreatorModel = {
 };
 
 export type TelegramDialog = {
+  conversationId: string | null;
   peerId: string;
   title: string;
   unreadCount: number;
@@ -551,6 +558,20 @@ export function getWorkspaceSales(from?: string, to?: string) {
   const suffix = params.size ? `?${params.toString()}` : "";
   return request<WorkspaceSale[]>(`/workspace/sales${suffix}`);
 }
+
+export function getPpvPrice(mediaId: string) { return request<PpvPrice>(`/ppv/prices/${mediaId}`); }
+export function createPpvOrder(input: { socialMediaId: string; conversationId: string; mediaId: string }) { return request<PpvOrder>("/ppv/orders", { method: "POST", body: JSON.stringify(input) }); }
+export function createPpvPaymentLink(orderId: string) { return request<{ orderId: string; paymentId: string; paymentUrl: string }>(`/ppv/orders/${orderId}/payment-link`, { method: "POST" }); }
+export function getPayments(query: Record<string, string | number | undefined> = {}) {
+  const params = new URLSearchParams(); Object.entries(query).forEach(([key, value]) => { if (value !== undefined && value !== "") params.set(key, String(value)); });
+  return request<PaymentPage>(`/payments${params.size ? `?${params}` : ""}`);
+}
+export function getPayment(id: string) { return request<Payment>(`/payments/${id}`); }
+export function getMySales(query: Record<string, string | number | undefined> = {}) { const params = new URLSearchParams(); Object.entries(query).forEach(([key, value]) => { if (value !== undefined && value !== "") params.set(key, String(value)); }); return request<{ items: unknown[]; summary: { totalGrossSales: string; successfulSalesCount: number; averageSaleAmount: string; netAgencyReceipts: string; pendingSales: number; conversionRate: string } }>(`/sales/me${params.size ? `?${params}` : ""}`); }
+export function getAdminSales(query: Record<string, string | number | undefined> = {}) { const params = new URLSearchParams(); Object.entries(query).forEach(([key, value]) => { if (value !== undefined && value !== "") params.set(key, String(value)); }); return request<{ items: unknown[]; summary: { totalGrossSales: string; successfulSalesCount: number; averageSaleAmount: string; netAgencyReceipts: string; pendingSales: number; conversionRate: string } }>(`/admin/sales${params.size ? `?${params}` : ""}`); }
+export function startPaymentHistoryImport() { return request<PaymentSyncRun>("/admin/payments/import-history", { method: "POST" }); }
+export function getPaymentSyncRuns() { return request<PaymentSyncRun[]>("/admin/payments/sync-runs"); }
+export function resumePaymentHistoryImport(id: string) { return request<PaymentSyncRun>(`/admin/payments/sync-runs/${id}/resume`, { method: "POST" }); }
 
 export function createWorkspaceSale(
   input: Pick<WorkspaceSale, "at" | "amount" | "label" | "fan"> & {

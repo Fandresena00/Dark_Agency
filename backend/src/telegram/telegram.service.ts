@@ -235,7 +235,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   async getDialogs(socialMediaId: string, userId: string, role: UserRole) {
     const client = await this.getClient(socialMediaId, userId, role);
     const dialogs = await client.getDialogs({ limit: 100 });
-    return dialogs.map((dialog) => ({
+    const local = await Promise.all(dialogs.map(async (dialog) => {
+      const peerId = dialog.id?.toString() ?? '';
+      if (!peerId) return null;
+      return this.prisma.telegramConversation.upsert({
+        where: { socialMediaId_telegramPeerId: { socialMediaId, telegramPeerId: peerId } },
+        create: { socialMediaId, telegramPeerId: peerId, title: dialog.title ?? dialog.name ?? 'Conversation', username: dialog.entity && 'username' in dialog.entity ? String(dialog.entity.username ?? '') || null : null, kind: dialog.isUser ? 'USER' : dialog.isGroup ? 'GROUP' : dialog.isChannel ? 'CHANNEL' : 'UNKNOWN', lastTelegramMessageId: dialog.message?.id, lastMessageAt: dialog.message?.date ? new Date(dialog.message.date * 1000) : null },
+        update: { title: dialog.title ?? dialog.name ?? 'Conversation', lastTelegramMessageId: dialog.message?.id, lastMessageAt: dialog.message?.date ? new Date(dialog.message.date * 1000) : null },
+        select: { id: true },
+      });
+    }));
+    return dialogs.map((dialog, index) => ({
+      conversationId: local[index]?.id ?? null,
       peerId: dialog.id?.toString() ?? '',
       title: dialog.title ?? dialog.name ?? 'Conversation',
       unreadCount: dialog.unreadCount,

@@ -55,6 +55,7 @@ export type Message = {
 };
 export type Conversation = {
   id: string;
+  conversationId?: string | undefined;
   telegramAccountId?: string | undefined;
   telegramPeerId?: string | undefined;
   fan: string;

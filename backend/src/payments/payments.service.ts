@@ -46,6 +46,29 @@ export class PaymentsService implements OnModuleInit {
     return this.prisma.ppvMediaPrice.upsert({ where: { mediaId_chatterId: { mediaId: input.mediaId, chatterId: input.chatterId } }, create: { mediaId: input.mediaId, chatterId: input.chatterId, priceUsd: price }, update: { priceUsd: price, isActive: true } });
   }
 
+  async getPrice(mediaId: string, user: { id: string; role: UserRole }) {
+    const chatterId = user.role === UserRole.CHATTEUR ? user.id : undefined;
+    if (!chatterId) throw new ForbiddenException('A chatter context is required to read a PPV price.');
+    const price = await this.prisma.ppvMediaPrice.findUnique({ where: { mediaId_chatterId: { mediaId, chatterId } } });
+    if (!price?.isActive) throw new NotFoundException('No active PPV price is configured for this media.');
+    return price;
+  }
+
+  async listOrders(user: { id: string; role: UserRole }, conversationId?: string) {
+    return this.prisma.ppvOrder.findMany({
+      where: { ...(conversationId ? { conversationId } : {}), ...(user.role === UserRole.CHATTEUR ? { chatterId: user.id } : {}) },
+      include: { media: { select: { id: true, name: true } }, payments: { orderBy: { createdAt: 'desc' }, take: 1 } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  async getOrder(id: string, user: { id: string; role: UserRole }) {
+    const order = await this.prisma.ppvOrder.findUnique({ include: { media: true, conversation: true, chatter: { select: { id: true, username: true, name: true } }, payments: { orderBy: { createdAt: 'desc' } } }, where: { id } });
+    if (!order || (user.role === UserRole.CHATTEUR && order.chatterId !== user.id)) throw new NotFoundException('PPV order not found.');
+    return order;
+  }
+
   async createPaymentLink(orderId: string, user: { id: string; role: UserRole }) {
     const order = await this.prisma.ppvOrder.findUnique({ include: { media: true }, where: { id: orderId } });
     if (!order) throw new NotFoundException('PPV order not found.');
@@ -134,6 +157,17 @@ export class PaymentsService implements OnModuleInit {
   async startHistoricalImport() {
     const end = new Date(); const start = new Date(end); start.setUTCMonth(start.getUTCMonth() - 24);
     const run = await this.startSync('HISTORY', start, end); await this.jobs.enqueue(QUEUES.importHistory, { runId: run.id }); return run;
+  }
+
+  listSyncRuns() { return this.prisma.paymentSyncRun.findMany({ where: { provider: PaymentProvider.NOWPAYMENTS }, orderBy: { createdAt: 'desc' }, take: 100 }); }
+
+  async resumeHistoricalImport(runId: string) {
+    const run = await this.prisma.paymentSyncRun.findUnique({ where: { id: runId } });
+    if (!run) throw new NotFoundException('Synchronization run not found.');
+    if (run.status === 'COMPLETED') return run;
+    const resumed = await this.prisma.paymentSyncRun.update({ where: { id: runId }, data: { status: 'RUNNING', lastError: null } });
+    await this.jobs.enqueue(QUEUES.importHistory, { runId });
+    return resumed;
   }
 
   async importHistory(runId: string) {

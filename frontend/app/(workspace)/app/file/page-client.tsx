@@ -7,6 +7,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
+  createPpvOrder,
+  createPpvPaymentLink,
+  getPpvPrice,
   recordTelegramQueueActivity,
   removeTelegramQueueEntry,
   sendTelegramMessage,
@@ -23,16 +26,8 @@ import {
   formatAt,
   previewText,
 } from "@/lib/crm-parts";
+import { EMOJIS, useCrm, type MediaAsset, type Message } from "@/lib/crm-store";
 import {
-  EMOJIS,
-  PACKS,
-  uid,
-  useCrm,
-  type MediaAsset,
-  type Message,
-} from "@/lib/crm-store";
-import {
-  buildPaymentLink,
   mediaForModel,
   purchaseHistory,
   purchasedMediaIds,
@@ -63,7 +58,6 @@ import {
   type ReactNode,
 } from "react";
 
-const QUICK_PRICES = PACKS.filter((p) => p.price <= 60);
 const MAX_MESSAGE_LENGTH = 4096;
 
 export default function FilePage() {
@@ -78,7 +72,15 @@ export default function FilePage() {
   const [trayOpen, setTrayOpen] = useState(false);
   const [picked, setPicked] = useState<MediaAsset>();
   const [paid, setPaid] = useState(true);
-  const [price, setPrice] = useState("25");
+  const [price, setPrice] = useState("");
+  const [priceLoading, setPriceLoading] = useState(false);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [pendingInvoice, setPendingInvoice] = useState<{
+    conversationId: string;
+    mediaId: string;
+    url: string;
+    priceUsd: string;
+  }>();
   const [sendError, setSendError] = useState("");
   const [sending, setSending] = useState(false);
   const [queueError, setQueueError] = useState("");
@@ -110,9 +112,34 @@ export default function FilePage() {
   const pinnedCount = queue.filter(
     (conversation) => conversation.isPinned,
   ).length;
-  const priceValue = Number(price.replace(",", "."));
-  const priceOk =
-    Number.isFinite(priceValue) && priceValue > 0 && priceValue <= 1000;
+  const priceValue = Number(price);
+  const priceOk = Number.isFinite(priceValue) && priceValue > 0;
+
+  useEffect(() => {
+    if (!picked || !paid) return;
+    let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPriceLoading(true);
+    setSendError("");
+    void getPpvPrice(picked.id)
+      .then((configured) => {
+        if (active) setPrice(configured.priceUsd);
+      })
+      .catch((failure: unknown) => {
+        if (active)
+          setSendError(
+            failure instanceof Error
+              ? failure.message
+              : "Aucun prix PPV configuré pour ce média.",
+          );
+      })
+      .finally(() => {
+        if (active) setPriceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [paid, picked]);
 
   useEffect(() => {
     if (!current || current.unread === 0) return;
@@ -232,12 +259,9 @@ export default function FilePage() {
         });
         return;
       }
-      replaceMessage(current.id, optimisticId, {
-        id: uid(),
-        from: "agent",
-        text,
-        at: Date.now(),
-      });
+      throw new Error(
+        "Cette conversation Telegram n’est pas disponible pour l’envoi.",
+      );
     } catch (failure) {
       replaceMessage(current.id, optimisticId);
       setDraft(text);
@@ -266,25 +290,69 @@ export default function FilePage() {
     });
   };
 
-  /** Gratuit : média envoyé tel quel. Payant : seul le lien de paiement est envoyé. */
-  const sendMedia = () => {
+  /** Gratuit : média envoyé tel quel. Payant : le lien est créé et confirmé côté serveur. */
+  const sendMedia = async () => {
     if (!current || !picked) return;
     if (paid) {
-      if (!priceOk) return;
-      const link = buildPaymentLink(picked.id);
-      appendMessage(current.id, {
-        id: uid(),
-        from: "agent",
-        text: link,
-        at: Date.now(),
-        mediaId: picked.id,
-        price: priceValue,
-        unlocked: false,
-        link,
-      });
+      if (
+        !priceOk ||
+        !current.telegramAccountId ||
+        !current.conversationId ||
+        !current.telegramPeerId ||
+        paymentBusy
+      )
+        return;
+      setPaymentBusy(true);
+      setSendError("");
+      try {
+        const reusable =
+          pendingInvoice?.conversationId === current.conversationId &&
+          pendingInvoice.mediaId === picked.id
+            ? pendingInvoice
+            : undefined;
+        const generated =
+          reusable ??
+          (await createPpvOrder({
+            socialMediaId: current.telegramAccountId,
+            conversationId: current.conversationId,
+            mediaId: picked.id,
+          }).then(async (order) => ({
+            conversationId: current.conversationId!,
+            mediaId: picked.id,
+            priceUsd: order.priceUsd,
+            url: (await createPpvPaymentLink(order.id)).paymentUrl,
+          })));
+        const invoice = generated!;
+        setPendingInvoice(invoice);
+        const sent = await sendTelegramMessage(
+          current.telegramAccountId,
+          current.telegramPeerId,
+          invoice.url,
+        );
+        appendMessage(current.id, {
+          id: String(sent.id),
+          from: "agent",
+          text: invoice.url,
+          at: sent.date * 1000,
+          mediaId: picked.id,
+          price: Number(invoice.priceUsd),
+          unlocked: false,
+          link: invoice.url,
+        });
+        setPendingInvoice(undefined);
+      } catch (failure) {
+        setSendError(
+          failure instanceof Error
+            ? failure.message
+            : "Impossible de créer le lien de paiement.",
+        );
+        return;
+      } finally {
+        setPaymentBusy(false);
+      }
     } else {
       appendMessage(current.id, {
-        id: uid(),
+        id: `local:${crypto.randomUUID()}`,
         from: "agent",
         text: draft.trim(),
         at: Date.now(),
@@ -617,44 +685,31 @@ export default function FilePage() {
                         ))}
                       </div>
                       {paid && (
-                        <div className="flex items-center gap-1.5">
-                          {QUICK_PRICES.map((p) => (
-                            <button
-                              key={p.price}
-                              onClick={() => setPrice(String(p.price))}
-                              title={p.label}
-                              className={cn(
-                                "rounded-md px-2 py-1 text-xs tabular-nums transition-colors",
-                                priceValue === p.price
-                                  ? "bg-accent text-foreground"
-                                  : "bg-secondary text-muted-foreground hover:text-foreground",
-                              )}
-                            >
-                              {p.price}€
-                            </button>
-                          ))}
-                          <input
-                            value={price}
-                            onChange={(e) => setPrice(e.target.value)}
-                            inputMode="decimal"
-                            aria-label="Prix en euros"
-                            className="h-8 w-16 rounded-md border bg-card px-2 text-right text-sm tabular-nums outline-none focus:border-primary/60"
-                          />
-                          <span className="text-sm text-muted-foreground">
-                            €
-                          </span>
+                        <div className="rounded-md bg-secondary px-3 py-1.5 text-sm tabular-nums">
+                          {priceLoading
+                            ? "Chargement du prix…"
+                            : priceOk
+                              ? `$${priceValue.toFixed(2)} USD`
+                              : "Prix PPV non configuré"}
                         </div>
                       )}
                       <button
                         onClick={sendMedia}
-                        disabled={paid && !priceOk}
+                        disabled={
+                          (paid && (!priceOk || priceLoading || paymentBusy)) ||
+                          (!paid && sending)
+                        }
                         className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity disabled:opacity-30"
                       >
-                        {paid ? "Envoyer le lien" : "Envoyer"}
+                        {paymentBusy
+                          ? "Création du lien…"
+                          : paid
+                            ? "Envoyer le lien"
+                            : "Envoyer"}
                       </button>
                       <p className="basis-full text-[11px] text-muted-foreground">
                         {paid
-                          ? "Le fan reçoit uniquement un lien avec aperçu flouté, qui mène à la plateforme de paiement."
+                          ? "Le lien NOWPayments est généré côté serveur ; la vente reste en attente jusqu’à confirmation vérifiée."
                           : "Le média est envoyé tel quel, sans paiement."}
                       </p>
                     </div>
