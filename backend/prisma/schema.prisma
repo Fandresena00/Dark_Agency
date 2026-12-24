@@ -63,38 +63,71 @@ enum TelegramOutboundMessageStatus {
   FAILED
 }
 
+enum PpvOrderStatus {
+  PENDING
+  PAID
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentProvider {
+  NOWPAYMENTS
+}
+
+enum PaymentStatus {
+  WAITING
+  CONFIRMING
+  CONFIRMED
+  SENDING
+  PARTIALLY_PAID
+  FINISHED
+  FAILED
+  REFUNDED
+  EXPIRED
+  LEGACY_UNASSIGNED
+}
+
+enum PaymentSyncRunStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
 model User {
-  id                    String           @id @default(uuid()) @db.Uuid
-  username              String           @unique
-  email                 String?          @unique
-  name                  String?
-  passwordHash          String
-  role                  UserRole         @default(VIRTUAL_ASSISTANT)
-  isActive              Boolean          @default(true)
-  activatedAt           DateTime?        @db.Timestamptz(6)
-  lockedUntil           DateTime?        @db.Timestamptz(6)
-  failedLoginAttempts   Int              @default(0)
-  forcePasswordChange   Boolean          @default(false)
-  walletAddress         String?          @db.VarChar(64)
-  walletCurrency        PayoutCurrency   @default(USDC)
-  autoWithdraw          Boolean          @default(false)
-  createdAt             DateTime         @default(now()) @db.Timestamptz(6)
-  updatedAt             DateTime         @updatedAt @db.Timestamptz(6)
-  sessions              Session[]
-  addedSocialMedia      SocialMedia[]
-  telegramQueueEntries  TelegramQueueEntry[]
-  socialMediaAccess     SocialMediaAccess[]
-  grantedSocialMedia    SocialMediaAccess[] @relation("SocialMediaGrantor")
-  userPermissions       UserPermission[]
-  loginAttempts          LoginAttempt[]
-  passwordResets         PasswordReset[] @relation("PasswordResetUser")
-  initiatedPasswordResets PasswordReset[] @relation("PasswordResetInitiator")
-  scripts               CrmScript[]
-  shifts                WorkShift[]
-  sales                 AgencySale[]
-  payouts               AgencyPayout[]
-  invoices              AgencyInvoice[]
-  mediaAssets           MediaAsset[]
+  id                      String               @id @default(uuid()) @db.Uuid
+  username                String               @unique
+  email                   String?              @unique
+  name                    String?
+  passwordHash            String
+  role                    UserRole             @default(VIRTUAL_ASSISTANT)
+  isActive                Boolean              @default(true)
+  activatedAt             DateTime?            @db.Timestamptz(6)
+  lockedUntil             DateTime?            @db.Timestamptz(6)
+  failedLoginAttempts     Int                  @default(0)
+  forcePasswordChange     Boolean              @default(false)
+  walletAddress           String?              @db.VarChar(64)
+  walletCurrency          PayoutCurrency       @default(USDC)
+  autoWithdraw            Boolean              @default(false)
+  createdAt               DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt               DateTime             @updatedAt @db.Timestamptz(6)
+  sessions                Session[]
+  addedSocialMedia        SocialMedia[]
+  telegramQueueEntries    TelegramQueueEntry[]
+  socialMediaAccess       SocialMediaAccess[]
+  grantedSocialMedia      SocialMediaAccess[]  @relation("SocialMediaGrantor")
+  userPermissions         UserPermission[]
+  loginAttempts           LoginAttempt[]
+  passwordResets          PasswordReset[]      @relation("PasswordResetUser")
+  initiatedPasswordResets PasswordReset[]      @relation("PasswordResetInitiator")
+  scripts                 CrmScript[]
+  shifts                  WorkShift[]
+  sales                   AgencySale[]
+  payouts                 AgencyPayout[]
+  invoices                AgencyInvoice[]
+  mediaAssets             MediaAsset[]
+  ppvOrders               PpvOrder[]           @relation("PpvChatter")
+  ppvPrices               PpvMediaPrice[]
+  ppvSales                PpvSaleLedger[]
 }
 
 model SocialMedia {
@@ -116,24 +149,25 @@ model SocialMedia {
   telegramOutboundMessages TelegramOutboundMessage[]
   createdAt                DateTime                  @default(now()) @db.Timestamptz(6)
   updatedAt                DateTime                  @updatedAt @db.Timestamptz(6)
+  ppvOrders                PpvOrder[]
 
+  @@unique([platform, telegramUserId])
   @@index([platform])
   @@index([addedById])
-  @@unique([platform, telegramUserId])
 }
 
 model CreatorModel {
-  id          String        @id @default(uuid()) @db.Uuid
-  name        String        @unique
-  description String?
-  languages   String?
+  id           String       @id @default(uuid()) @db.Uuid
+  name         String       @unique
+  description  String?
+  languages    String?
   availability String?
-  notes       String?
-  socialMedia SocialMedia?
-  sales       AgencySale[]
-  mediaAssets MediaAsset[]
-  createdAt   DateTime      @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @db.Timestamptz(6)
+  notes        String?
+  socialMedia  SocialMedia?
+  sales        AgencySale[]
+  mediaAssets  MediaAsset[]
+  createdAt    DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @db.Timestamptz(6)
 }
 
 model SocialMediaAccess {
@@ -169,17 +203,17 @@ model TelegramQueueEntry {
 /// recovery metadata, not a distributed lock: ownership uses PostgreSQL
 /// advisory locks held by the worker process.
 model TelegramAccountSync {
-  socialMediaId         String             @id @db.Uuid
-  socialMedia           SocialMedia        @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
-  status                TelegramSyncStatus @default(DISCONNECTED)
-  lastConnectedAt       DateTime?          @db.Timestamptz(6)
-  lastDisconnectedAt    DateTime?          @db.Timestamptz(6)
-  lastSuccessfulSyncAt  DateTime?          @db.Timestamptz(6)
-  lastUpdateAt          DateTime?          @db.Timestamptz(6)
-  lastError             String?            @db.Text
-  lastErrorAt           DateTime?          @db.Timestamptz(6)
-  createdAt             DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt             DateTime           @updatedAt @db.Timestamptz(6)
+  socialMediaId        String             @id @db.Uuid
+  socialMedia          SocialMedia        @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  status               TelegramSyncStatus @default(DISCONNECTED)
+  lastConnectedAt      DateTime?          @db.Timestamptz(6)
+  lastDisconnectedAt   DateTime?          @db.Timestamptz(6)
+  lastSuccessfulSyncAt DateTime?          @db.Timestamptz(6)
+  lastUpdateAt         DateTime?          @db.Timestamptz(6)
+  lastError            String?            @db.Text
+  lastErrorAt          DateTime?          @db.Timestamptz(6)
+  createdAt            DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @db.Timestamptz(6)
 
   @@index([status, updatedAt])
 }
@@ -188,19 +222,20 @@ model TelegramAccountSync {
 /// history retrieval, or an explicit dialog refresh; startup never imports all
 /// Telegram history.
 model TelegramConversation {
-  id                    String                   @id @default(uuid()) @db.Uuid
-  socialMediaId         String                   @db.Uuid
-  socialMedia           SocialMedia              @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
-  telegramPeerId        String                   @db.VarChar(100)
+  id                    String                    @id @default(uuid()) @db.Uuid
+  socialMediaId         String                    @db.Uuid
+  socialMedia           SocialMedia               @relation(fields: [socialMediaId], references: [id], onDelete: Cascade)
+  telegramPeerId        String                    @db.VarChar(100)
   title                 String?
   username              String?
-  kind                  TelegramConversationKind @default(UNKNOWN)
+  kind                  TelegramConversationKind  @default(UNKNOWN)
   lastTelegramMessageId Int?
-  lastMessageAt         DateTime?                @db.Timestamptz(6)
+  lastMessageAt         DateTime?                 @db.Timestamptz(6)
   messages              TelegramMessage[]
   outboundMessages      TelegramOutboundMessage[]
-  createdAt             DateTime                 @default(now()) @db.Timestamptz(6)
-  updatedAt             DateTime                 @updatedAt @db.Timestamptz(6)
+  ppvOrders             PpvOrder[]
+  createdAt             DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                  @updatedAt @db.Timestamptz(6)
 
   @@unique([socialMediaId, telegramPeerId])
   @@index([socialMediaId, lastMessageAt])
@@ -269,13 +304,13 @@ model CrmScript {
 }
 
 model WorkShift {
-  id       String   @id @default(uuid()) @db.Uuid
-  userId   String   @db.Uuid
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  date     DateTime @db.Date
-  position UserRole
-  start    String   @db.VarChar(5)
-  end      String   @db.VarChar(5)
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  position  UserRole
+  start     String   @db.VarChar(5)
+  end       String   @db.VarChar(5)
   createdAt DateTime @default(now()) @db.Timestamptz(6)
 
   @@index([date, start])
@@ -283,43 +318,43 @@ model WorkShift {
 }
 
 model AgencySale {
-  id             String       @id @default(uuid()) @db.Uuid
-  at             DateTime     @default(now()) @db.Timestamptz(6)
-  amount         Decimal      @db.Decimal(12, 2)
-  label          String       @db.VarChar(200)
-  fan            String       @db.VarChar(160)
-  fanProfileUrl  String?
-  userId         String?      @db.Uuid
-  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
-  agentId        String       @db.Uuid
-  agentName      String       @db.VarChar(160)
-  agentUsername  String       @db.VarChar(32)
-  agentRole      UserRole
-  modelId        String?      @db.Uuid
-  model          CreatorModel? @relation(fields: [modelId], references: [id], onDelete: SetNull)
-  mediaId        String?
-  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  id            String        @id @default(uuid()) @db.Uuid
+  at            DateTime      @default(now()) @db.Timestamptz(6)
+  amount        Decimal       @db.Decimal(12, 2)
+  label         String        @db.VarChar(200)
+  fan           String        @db.VarChar(160)
+  fanProfileUrl String?
+  userId        String?       @db.Uuid
+  user          User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  agentId       String        @db.Uuid
+  agentName     String        @db.VarChar(160)
+  agentUsername String        @db.VarChar(32)
+  agentRole     UserRole
+  modelId       String?       @db.Uuid
+  model         CreatorModel? @relation(fields: [modelId], references: [id], onDelete: SetNull)
+  mediaId       String?
+  createdAt     DateTime      @default(now()) @db.Timestamptz(6)
 
   @@index([at])
   @@index([userId, at])
 }
 
 model AgencyPayout {
-  id            String         @id @default(uuid()) @db.Uuid
-  userId        String?        @db.Uuid
-  user          User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
-  memberId      String         @db.Uuid
-  memberName    String         @db.VarChar(160)
-  memberLogin   String         @db.VarChar(32)
-  at            DateTime       @default(now()) @db.Timestamptz(6)
-  amountEur     Decimal        @db.Decimal(12, 2)
-  amountUsd     Decimal        @db.Decimal(12, 2)
-  currency      PayoutCurrency
-  network       String         @default("Solana") @db.VarChar(32)
-  address       String         @db.VarChar(64)
-  status        PayoutStatus   @default(PENDING)
-  txHash        String?        @db.VarChar(160)
-  createdAt     DateTime       @default(now()) @db.Timestamptz(6)
+  id          String         @id @default(uuid()) @db.Uuid
+  userId      String?        @db.Uuid
+  user        User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  memberId    String         @db.Uuid
+  memberName  String         @db.VarChar(160)
+  memberLogin String         @db.VarChar(32)
+  at          DateTime       @default(now()) @db.Timestamptz(6)
+  amountEur   Decimal        @db.Decimal(12, 2)
+  amountUsd   Decimal        @db.Decimal(12, 2)
+  currency    PayoutCurrency
+  network     String         @default("Solana") @db.VarChar(32)
+  address     String         @db.VarChar(64)
+  status      PayoutStatus   @default(PENDING)
+  txHash      String?        @db.VarChar(160)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(6)
 
   @@index([memberId, at])
   @@index([status, at])
@@ -348,20 +383,147 @@ model AgencyInvoice {
 }
 
 model MediaAsset {
-  id          String       @id @default(uuid()) @db.Uuid
-  modelId     String       @db.Uuid
-  model       CreatorModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
-  ownerId     String       @db.Uuid
-  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  name        String       @db.VarChar(255)
-  kind        MediaKind
-  mimeType    String       @db.VarChar(120)
-  size        Int
-  content     Bytes        @db.ByteA
-  createdAt   DateTime     @default(now()) @db.Timestamptz(6)
+  id        String          @id @default(uuid()) @db.Uuid
+  modelId   String          @db.Uuid
+  model     CreatorModel    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  ownerId   String          @db.Uuid
+  owner     User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name      String          @db.VarChar(255)
+  kind      MediaKind
+  mimeType  String          @db.VarChar(120)
+  size      Int
+  content   Bytes           @db.ByteA
+  createdAt DateTime        @default(now()) @db.Timestamptz(6)
+  ppvPrices PpvMediaPrice[]
+  ppvOrders PpvOrder[]
 
   @@index([modelId, createdAt])
   @@index([ownerId, createdAt])
+}
+
+/// Per-chatter prices are maintained separately from an order. An order always
+/// stores its own snapshot so later price changes cannot alter financial history.
+model PpvMediaPrice {
+  id        String     @id @default(uuid()) @db.Uuid
+  mediaId   String     @db.Uuid
+  chatterId String     @db.Uuid
+  priceUsd  Decimal    @db.Decimal(18, 8)
+  isActive  Boolean    @default(true)
+  media     MediaAsset @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+  chatter   User       @relation(fields: [chatterId], references: [id], onDelete: Restrict)
+  createdAt DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(6)
+
+  @@unique([mediaId, chatterId])
+  @@index([chatterId, isActive])
+}
+
+model PpvOrder {
+  id                  String               @id @default(uuid()) @db.Uuid
+  socialMediaId       String               @db.Uuid
+  conversationId      String               @db.Uuid
+  mediaId             String               @db.Uuid
+  chatterId           String               @db.Uuid
+  priceUsd            Decimal              @db.Decimal(18, 8)
+  status              PpvOrderStatus       @default(PENDING)
+  customerDisplayName String?              @db.VarChar(255)
+  unlockedAt          DateTime?            @db.Timestamptz(6)
+  createdAt           DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @db.Timestamptz(6)
+  socialMedia         SocialMedia          @relation(fields: [socialMediaId], references: [id], onDelete: Restrict)
+  conversation        TelegramConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  media               MediaAsset           @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+  chatter             User                 @relation("PpvChatter", fields: [chatterId], references: [id], onDelete: Restrict)
+  payments            Payment[]
+  saleLedger          PpvSaleLedger?
+
+  @@index([chatterId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([socialMediaId, status, createdAt])
+}
+
+model Payment {
+  id                  String                @id @default(uuid()) @db.Uuid
+  orderId             String?               @db.Uuid
+  provider            PaymentProvider
+  status              PaymentStatus         @default(WAITING)
+  providerInvoiceId   String?               @db.VarChar(128)
+  providerPaymentId   String?               @unique @db.VarChar(128)
+  invoiceUrl          String?               @db.Text
+  amountUsd           Decimal               @db.Decimal(18, 8)
+  cryptoCurrency      String?               @db.VarChar(32)
+  cryptoPaid          Decimal?              @db.Decimal(36, 18)
+  netReceivedAmount   Decimal?              @db.Decimal(36, 18)
+  netReceivedCurrency String?               @db.VarChar(32)
+  transactionHash     String?               @db.VarChar(255)
+  providerCreatedAt   DateTime?             @db.Timestamptz(6)
+  providerUpdatedAt   DateTime?             @db.Timestamptz(6)
+  expiresAt           DateTime?             @db.Timestamptz(6)
+  isHistoricalImport  Boolean               @default(false)
+  originalPayload     Json?
+  createdAt           DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime              @updatedAt @db.Timestamptz(6)
+  order               PpvOrder?             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  webhookEvents       PaymentWebhookEvent[]
+  saleLedger          PpvSaleLedger?
+
+  @@unique([provider, providerInvoiceId])
+  @@index([orderId, createdAt])
+  @@index([provider, status, providerCreatedAt])
+  @@index([isHistoricalImport, createdAt])
+}
+
+model PaymentWebhookEvent {
+  id                String          @id @default(uuid()) @db.Uuid
+  provider          PaymentProvider
+  payloadHash       String          @unique @db.Char(64)
+  providerPaymentId String?         @db.VarChar(128)
+  payload           Json
+  signature         String?         @db.Text
+  processedAt       DateTime?       @db.Timestamptz(6)
+  processingError   String?         @db.Text
+  createdAt         DateTime        @default(now()) @db.Timestamptz(6)
+  paymentId         String?         @db.Uuid
+  payment           Payment?        @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([providerPaymentId, createdAt])
+  @@index([processedAt])
+}
+
+/// Append-only accounting projection. It is never used for payroll.
+model PpvSaleLedger {
+  id                  String   @id @default(uuid()) @db.Uuid
+  orderId             String   @unique @db.Uuid
+  paymentId           String   @unique @db.Uuid
+  chatterId           String   @db.Uuid
+  grossUsd            Decimal  @db.Decimal(18, 8)
+  netReceivedAmount   Decimal? @db.Decimal(36, 18)
+  netReceivedCurrency String?  @db.VarChar(32)
+  occurredAt          DateTime @db.Timestamptz(6)
+  createdAt           DateTime @default(now()) @db.Timestamptz(6)
+  order               PpvOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment             Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  chatter             User     @relation(fields: [chatterId], references: [id], onDelete: Restrict)
+
+  @@index([chatterId, occurredAt])
+  @@index([occurredAt])
+}
+
+model PaymentSyncRun {
+  id            String               @id @default(uuid()) @db.Uuid
+  provider      PaymentProvider
+  kind          String               @db.VarChar(40)
+  status        PaymentSyncRunStatus @default(RUNNING)
+  windowStart   DateTime             @db.Timestamptz(6)
+  windowEnd     DateTime             @db.Timestamptz(6)
+  currentPage   Int                  @default(0)
+  importedCount Int                  @default(0)
+  lastError     String?              @db.Text
+  completedAt   DateTime?            @db.Timestamptz(6)
+  createdAt     DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime             @updatedAt @db.Timestamptz(6)
+
+  @@index([provider, kind, status, windowStart])
 }
 
 model Session {
