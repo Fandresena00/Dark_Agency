@@ -170,6 +170,24 @@ export class TelegramController {
     });
   }
 
+  @Get(':socialMediaId/dialogs/:peerId/profile-photo')
+  async dialogProfilePhoto(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('socialMediaId') socialMediaId: string,
+    @Param('peerId') peerId: string,
+  ) {
+    const photo = await this.telegram.getDialogProfilePhoto(socialMediaId, user.id, user.role, peerId);
+    if (!photo) return new Response(null, { status: 204 });
+    return new StreamableFile(photo.buffer, { type: photo.mimeType, disposition: 'inline' });
+  }
+
+  @Get(':socialMediaId/profile-photo')
+  async accountProfilePhoto(@CurrentUser() user: AuthenticatedUser, @Param('socialMediaId') socialMediaId: string) {
+    const photo = await this.telegram.getAccountProfilePhoto(socialMediaId, user.id, user.role);
+    if (!photo) return new Response(null, { status: 204 });
+    return new StreamableFile(photo.buffer, { type: photo.mimeType, disposition: 'inline' });
+  }
+
   @Post(':socialMediaId/messages')
   sendMessage(
     @CurrentUser() user: AuthenticatedUser,
@@ -182,6 +200,7 @@ export class TelegramController {
       user.role,
       body.peerId,
       body.message,
+      body.clientRequestId,
     );
   }
 

@@ -121,7 +121,8 @@ export default function FilePage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPriceLoading(true);
     setSendError("");
-    void getPpvPrice(picked.id)
+    if (!current?.telegramAccountId || !current.conversationId) { setSendError("Cette conversation doit être synchronisée et assignée à un chatteur avant de proposer un média payant."); setPriceLoading(false); return; }
+    void getPpvPrice(picked.id, current.telegramAccountId, current.conversationId)
       .then((configured) => {
         if (active) setPrice(configured.priceUsd);
       })
@@ -242,6 +243,7 @@ export default function FilePage() {
       from: "agent",
       text,
       at: Date.now(),
+      deliveryStatus: "SENDING",
     });
     setDraft("");
     try {
@@ -250,12 +252,14 @@ export default function FilePage() {
           current.telegramAccountId,
           current.telegramPeerId,
           text,
+          optimisticId,
         );
         replaceMessage(current.id, optimisticId, {
           id: String(sent.id),
           from: "agent",
           text: sent.text,
           at: sent.date * 1_000,
+          deliveryStatus: sent.deliveryStatus,
         });
         return;
       }
@@ -263,7 +267,13 @@ export default function FilePage() {
         "Cette conversation Telegram n’est pas disponible pour l’envoi.",
       );
     } catch (failure) {
-      replaceMessage(current.id, optimisticId);
+      replaceMessage(current.id, optimisticId, {
+        id: optimisticId,
+        from: "agent",
+        text,
+        at: Date.now(),
+        deliveryStatus: "FAILED",
+      });
       setDraft(text);
       setSendError(
         failure instanceof Error
@@ -457,7 +467,7 @@ export default function FilePage() {
                   }}
                   className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left"
                 >
-                  <Avatar name={c.fan} size={42} />
+                  <Avatar name={c.fan} size={42} src={c.profilePhotoUrl} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <p
@@ -543,7 +553,7 @@ export default function FilePage() {
         {current ? (
           <>
             <div className="flex shrink-0 items-center gap-3 border-b px-6 py-4">
-              <Avatar name={current.fan} size={44} />
+              <Avatar name={current.fan} size={44} src={current.profilePhotoUrl} />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate font-semibold">{current.fan}</h2>

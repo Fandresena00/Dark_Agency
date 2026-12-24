@@ -317,6 +317,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
           return dialogs.map((dialog) => ({
             id: `telegram:${account.id}:${dialog.peerId}`,
             conversationId: dialog.conversationId ?? undefined,
+            profilePhotoUrl: dialog.profilePhotoUrl ?? undefined,
             telegramAccountId: account.id,
             telegramPeerId: dialog.peerId,
             model: account.model,

@@ -27,15 +27,17 @@ export class PaymentsService implements OnModuleInit {
 
   async createOrder(input: { socialMediaId: string; conversationId: string; mediaId: string }, user: { id: string; role: UserRole }) {
     await this.assertAccountAccess(input.socialMediaId, user.id, user.role);
-    const [conversation, media, price] = await Promise.all([
+    const [conversation, media] = await Promise.all([
       this.prisma.telegramConversation.findFirst({ where: { id: input.conversationId, socialMediaId: input.socialMediaId } }),
       this.prisma.mediaAsset.findUnique({ where: { id: input.mediaId } }),
-      this.prisma.ppvMediaPrice.findUnique({ where: { mediaId_chatterId: { mediaId: input.mediaId, chatterId: user.id } } }),
     ]);
-    if (!conversation || !media || !price?.isActive) throw new BadRequestException('Conversation, media, or chatter price is unavailable.');
+    if (!conversation || !media) throw new BadRequestException('Conversation or media is unavailable.');
+    const chatterId = await this.resolveAssignedChatter(input.socialMediaId, conversation.telegramPeerId, user);
+    const price = await this.prisma.ppvMediaPrice.findUnique({ where: { mediaId_chatterId: { mediaId: input.mediaId, chatterId } } });
+    if (!price?.isActive) throw new BadRequestException('The assigned chatter has no active PPV price configured for this media.');
     if (media.modelId !== (await this.prisma.socialMedia.findUniqueOrThrow({ where: { id: input.socialMediaId }, select: { modelId: true } })).modelId) throw new BadRequestException('Media does not belong to this Telegram account model.');
     if (price.priceUsd.lte(0)) throw new BadRequestException('The PPV price must be positive.');
-    return this.prisma.ppvOrder.create({ data: { ...input, chatterId: user.id, priceUsd: price.priceUsd, customerDisplayName: conversation.title ?? conversation.username ?? conversation.telegramPeerId } });
+    return this.prisma.ppvOrder.create({ data: { ...input, chatterId, priceUsd: price.priceUsd, customerDisplayName: conversation.title ?? conversation.username ?? conversation.telegramPeerId } });
   }
 
   async setPrice(input: { chatterId: string; mediaId: string; priceUsd: string }) {
@@ -46,12 +48,14 @@ export class PaymentsService implements OnModuleInit {
     return this.prisma.ppvMediaPrice.upsert({ where: { mediaId_chatterId: { mediaId: input.mediaId, chatterId: input.chatterId } }, create: { mediaId: input.mediaId, chatterId: input.chatterId, priceUsd: price }, update: { priceUsd: price, isActive: true } });
   }
 
-  async getPrice(mediaId: string, user: { id: string; role: UserRole }) {
-    const chatterId = user.role === UserRole.CHATTEUR ? user.id : undefined;
-    if (!chatterId) throw new ForbiddenException('A chatter context is required to read a PPV price.');
+  async getPrice(mediaId: string, socialMediaId: string, conversationId: string, user: { id: string; role: UserRole }) {
+    await this.assertAccountAccess(socialMediaId, user.id, user.role);
+    const conversation = await this.prisma.telegramConversation.findFirst({ where: { id: conversationId, socialMediaId }, select: { telegramPeerId: true } });
+    if (!conversation) throw new NotFoundException('Telegram conversation not found.');
+    const chatterId = await this.resolveAssignedChatter(socialMediaId, conversation.telegramPeerId, user);
     const price = await this.prisma.ppvMediaPrice.findUnique({ where: { mediaId_chatterId: { mediaId, chatterId } } });
-    if (!price?.isActive) throw new NotFoundException('No active PPV price is configured for this media.');
-    return price;
+    if (!price?.isActive) throw new NotFoundException('The assigned chatter has no active PPV price configured for this media.');
+    return { ...price, currency: 'USD', chatterId };
   }
 
   async listOrders(user: { id: string; role: UserRole }, conversationId?: string) {
@@ -226,4 +230,10 @@ export class PaymentsService implements OnModuleInit {
   private async failEvent(id: string, message: string) { await this.prisma.paymentWebhookEvent.update({ where: { id }, data: { processingError: message, processedAt: new Date() } }); }
   private startSync(kind: string, windowStart: Date, windowEnd: Date) { return this.prisma.paymentSyncRun.create({ data: { provider: PaymentProvider.NOWPAYMENTS, kind, windowStart, windowEnd } }); }
   private async assertAccountAccess(socialMediaId: string, userId: string, role: UserRole) { if (role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN || role === UserRole.MANAGER) return; const allowed = await this.prisma.socialMedia.findFirst({ where: { id: socialMediaId, OR: [{ restrictedAccess: false }, { addedById: userId }, { accessGrants: { some: { userId } } }] }, select: { id: true } }); if (!allowed) throw new ForbiddenException('No access to this Telegram account.'); }
+  private async resolveAssignedChatter(socialMediaId: string, peerId: string, actor: { id: string; role: UserRole }) {
+    const assignment = await this.prisma.telegramQueueEntry.findUnique({ where: { socialMediaId_peerId: { socialMediaId, peerId } }, include: { user: { select: { id: true, role: true, isActive: true } } } });
+    if (!assignment?.user || assignment.user.role !== UserRole.CHATTEUR || !assignment.user.isActive) throw new BadRequestException('This conversation must be assigned to an active chatter before offering paid media.');
+    if (actor.role === UserRole.CHATTEUR && assignment.userId !== actor.id) throw new ForbiddenException('This conversation is assigned to another chatter.');
+    return assignment.userId;
+  }
 }

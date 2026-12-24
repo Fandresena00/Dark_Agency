@@ -23,7 +23,7 @@ export class PaymentsController {
   setPrice(@Body() body: SetPpvPriceDto) { return this.payments.setPrice(body); }
 
   @Get('ppv/prices/:mediaId')
-  price(@CurrentUser() user: AuthenticatedUser, @Param('mediaId', ParseUUIDPipe) mediaId: string) { return this.payments.getPrice(mediaId, user); }
+  price(@CurrentUser() user: AuthenticatedUser, @Param('mediaId', ParseUUIDPipe) mediaId: string, @Query('socialMediaId', ParseUUIDPipe) socialMediaId: string, @Query('conversationId', ParseUUIDPipe) conversationId: string) { return this.payments.getPrice(mediaId, socialMediaId, conversationId, user); }
 
   @Get('ppv/orders')
   orders(@CurrentUser() user: AuthenticatedUser, @Query('conversationId') conversationId?: string) { return this.payments.listOrders(user, conversationId); }

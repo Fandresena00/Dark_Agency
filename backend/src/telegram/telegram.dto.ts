@@ -59,6 +59,11 @@ export class TelegramSendMessageDto {
   @MinLength(1)
   @MaxLength(4096)
   message!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  clientRequestId?: string;
 }
 
 export class AddTelegramQueueEntryDto {

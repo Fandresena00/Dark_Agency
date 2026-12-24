@@ -136,6 +136,7 @@ export class WorkspaceController {
     return this.workspace.listMedia();
   }
 
+
   @Post('media')
   @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @UseInterceptors(

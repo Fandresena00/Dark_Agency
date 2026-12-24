@@ -57,6 +57,16 @@ const parisParts = new Intl.DateTimeFormat('en-GB', {
 export class WorkspaceService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** A media model is eligible only when it is bound to a connected Telegram account. */
+  async listAvailableMediaModels() {
+    const rows = await this.prisma.creatorModel.findMany({
+      where: { socialMedia: { isNot: null } },
+      select: { id: true, name: true, description: true, socialMedia: { select: { id: true, displayName: true, phoneNumber: true, telegramUserId: true, telegramSync: { select: { status: true } } } } },
+      orderBy: { name: 'asc' },
+    });
+    return rows.map((row) => ({ ...row, synchronized: row.socialMedia?.telegramSync?.status === 'READY' }));
+  }
+
   async getWallet(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -245,10 +255,11 @@ export class WorkspaceService {
         'La taille maximale par fichier est 20 Mo.',
       );
     }
-    const model = await this.prisma.creatorModel.findUnique({
-      where: { id: input.modelId },
+    const model = await this.prisma.creatorModel.findFirst({
+      where: { id: input.modelId, socialMedia: { isNot: null } },
+      select: { id: true },
     });
-    if (!model) throw new NotFoundException('Modèle introuvable.');
+    if (!model) throw new NotFoundException('Le modèle doit être associé à un compte Telegram enregistré.');
     const asset = await this.prisma.mediaAsset.create({
       data: {
         ownerId,

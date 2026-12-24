@@ -227,7 +227,7 @@ export default function DiscussionsClient() {
                   {active && (
                     <span className="absolute top-3 bottom-3 left-0 w-0.5 rounded-full bg-primary" />
                   )}
-                  <Avatar name={c.fan} size={42} />
+                  <Avatar name={c.fan} size={42} src={c.profilePhotoUrl} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <p
@@ -279,7 +279,7 @@ export default function DiscussionsClient() {
             <>
               <div className="flex shrink-0 items-center justify-between gap-4 border-b px-6 py-4">
                 <div className="flex min-w-0 items-center gap-3">
-                  <Avatar name={current.fan} size={44} />
+                  <Avatar name={current.fan} size={44} src={current.profilePhotoUrl} />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="truncate font-semibold">{current.fan}</h2>

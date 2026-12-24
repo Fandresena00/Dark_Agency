@@ -3,18 +3,13 @@
 import { MediaAssetView } from "@/components/MediaAssetView";
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
-import {
-  createCreatorModel,
-  deleteWorkspaceMedia,
-  uploadWorkspaceMedia,
-  type CreatorModelInput,
-} from "@/lib/auth";
+import { deleteWorkspaceMedia, getAvailableMediaModels, uploadWorkspaceMedia, type AvailableMediaModel } from "@/lib/auth";
 import { Avatar } from "@/lib/crm-parts";
 import { useCrm, type MediaAsset } from "@/lib/crm-store";
 import { formatSize } from "@/lib/media";
 import { cn } from "@/lib/utils";
-import { Film, ImageIcon, Plus, Search, Trash2, Upload, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Film, ImageIcon, Search, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useState } from "react";
 
 type Kind = "all" | "image" | "video";
 
@@ -28,17 +23,13 @@ export default function MediasPage() {
   const [modelId, setModelId] = useState<string>("all");
   const [kind, setKind] = useState<Kind>("all");
   const [query, setQuery] = useState("");
-  const [panel, setPanel] = useState<"upload" | "model" | null>(null);
+  const [panel, setPanel] = useState<"upload" | null>(null);
+  const [availableModels, setAvailableModels] = useState<AvailableMediaModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(true);
   const [uploadModel, setUploadModel] = useState("");
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    languages: "",
-    availability: "",
-    notes: "",
-  });
+  useEffect(() => { if (!isAdmin) return; void getAvailableMediaModels().then(setAvailableModels).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "Impossible de charger les modèles synchronisés.")).finally(() => setModelsLoading(false)); }, [isAdmin]);
 
   const countOf = (id: string, k?: MediaAsset["kind"]) =>
     media.filter((a) => a.modelId === id && (!k || a.kind === k)).length;
@@ -66,7 +57,7 @@ export default function MediasPage() {
   ].filter((s) => s.items.length > 0);
 
   const onFiles = async (files: FileList | null) => {
-    const target = uploadModel || (modelId !== "all" ? modelId : models[0]?.id);
+    const target = uploadModel || (modelId !== "all" ? modelId : availableModels[0]?.id);
     if (!files || !target) return;
     setUploading(true);
     setError("");
@@ -90,38 +81,6 @@ export default function MediasPage() {
     }
   };
 
-  const addModel = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!form.name.trim()) return;
-    const input: CreatorModelInput = {
-      name: form.name.trim(),
-      description: form.description,
-      languages: form.languages,
-      availability: form.availability,
-      notes: form.notes,
-    };
-    try {
-      const created = await createCreatorModel(input);
-      set((current) => ({ ...current, models: [...current.models, created] }));
-      setModelId(created.id);
-      setError("");
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Création du modèle impossible.",
-      );
-      return;
-    }
-    setForm({
-      name: "",
-      description: "",
-      languages: "",
-      availability: "",
-      notes: "",
-    });
-    setPanel(null);
-  };
 
   const removeAsset = async (id: string) => {
     setError("");
@@ -147,17 +106,10 @@ export default function MediasPage() {
         {isAdmin && (
           <div className="flex gap-2">
             <Button
-              variant="outline"
-              onClick={() => setPanel(panel === "model" ? null : "model")}
-            >
-              <Plus className="mr-2 h-4 w-4" />
-              Ajouter un modèle
-            </Button>
-            <Button
-              disabled={!models.length}
+              disabled={!availableModels.length || modelsLoading}
               onClick={() => {
                 setUploadModel(
-                  modelId !== "all" ? modelId : (models[0]?.id ?? ""),
+                  modelId !== "all" ? modelId : (availableModels[0]?.id ?? ""),
                 );
                 setPanel(panel === "upload" ? null : "upload");
               }}
@@ -175,6 +127,8 @@ export default function MediasPage() {
         </p>
       )}
 
+      {!modelsLoading && isAdmin && !availableModels.length && <p className="border-b px-8 py-3 text-sm text-muted-foreground">Aucun modèle Telegram synchronisé. Associez d’abord un modèle à un compte dans Réseaux sociaux.</p>}
+
       {panel === "upload" && (
         <div className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-card/40 px-8 py-4 animate-in fade-in slide-in-from-top-1 duration-200">
           <label
@@ -189,9 +143,9 @@ export default function MediasPage() {
             onChange={(e) => setUploadModel(e.target.value)}
             className={cn(field, "w-48")}
           >
-            {models.map((m) => (
+            {availableModels.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name}
+                {m.name} — {m.socialMedia?.displayName ?? m.socialMedia?.phoneNumber ?? "Compte Telegram"}{m.synchronized ? "" : " (synchronisation en cours)"}
               </option>
             ))}
           </select>
@@ -223,57 +177,6 @@ export default function MediasPage() {
             <X className="h-4 w-4" />
           </button>
         </div>
-      )}
-
-      {panel === "model" && (
-        <form
-          onSubmit={addModel}
-          className="grid shrink-0 gap-3 border-b bg-card/40 px-8 py-4 animate-in fade-in slide-in-from-top-1 duration-200 md:grid-cols-4"
-        >
-          <input
-            className={field}
-            placeholder="Nom du modèle"
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            required
-          />
-          <input
-            className={field}
-            placeholder="Langues"
-            value={form.languages}
-            onChange={(e) => setForm({ ...form, languages: e.target.value })}
-          />
-          <input
-            className={field}
-            placeholder="Disponibilités"
-            value={form.availability}
-            onChange={(e) => setForm({ ...form, availability: e.target.value })}
-          />
-          <div className="flex gap-2">
-            <Button type="submit" className="flex-1">
-              Créer
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setPanel(null)}
-            >
-              Annuler
-            </Button>
-          </div>
-          <input
-            className={cn(field, "md:col-span-2")}
-            placeholder="Présentation"
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-          />
-          <input
-            className={cn(field, "md:col-span-2")}
-            placeholder="Notes internes"
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-          />
-        </form>
       )}
 
       <div className="flex min-h-0 flex-1">

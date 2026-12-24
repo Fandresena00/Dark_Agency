@@ -56,6 +56,13 @@ enum TelegramConversationKind {
   UNKNOWN
 }
 
+enum TelegramPhotoStatus {
+  PENDING
+  AVAILABLE
+  NOT_AVAILABLE
+  FAILED
+}
+
 enum TelegramOutboundMessageStatus {
   PENDING
   SENDING
@@ -149,6 +156,11 @@ model SocialMedia {
   telegramOutboundMessages TelegramOutboundMessage[]
   createdAt                DateTime                  @default(now()) @db.Timestamptz(6)
   updatedAt                DateTime                  @updatedAt @db.Timestamptz(6)
+  telegramPhotoContent     Bytes?
+  telegramPhotoMimeType    String?                   @db.VarChar(120)
+  telegramPhotoHash        String?                   @db.VarChar(128)
+  telegramPhotoStatus      TelegramPhotoStatus       @default(PENDING)
+  telegramPhotoFetchedAt   DateTime?                 @db.Timestamptz(6)
   ppvOrders                PpvOrder[]
 
   @@unique([platform, telegramUserId])
@@ -236,9 +248,15 @@ model TelegramConversation {
   ppvOrders             PpvOrder[]
   createdAt             DateTime                  @default(now()) @db.Timestamptz(6)
   updatedAt             DateTime                  @updatedAt @db.Timestamptz(6)
+  telegramPhotoContent  Bytes?
+  telegramPhotoMimeType String?                    @db.VarChar(120)
+  telegramPhotoHash     String?                    @db.VarChar(128)
+  telegramPhotoStatus   TelegramPhotoStatus        @default(PENDING)
+  telegramPhotoFetchedAt DateTime?                 @db.Timestamptz(6)
 
   @@unique([socialMediaId, telegramPeerId])
   @@index([socialMediaId, lastMessageAt])
+  @@index([telegramPhotoStatus, telegramPhotoFetchedAt])
 }
 
 /// Idempotent local projection of a Telegram message. Media remains on

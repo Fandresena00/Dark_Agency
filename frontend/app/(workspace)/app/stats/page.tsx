@@ -1,5 +1,8 @@
 "use client";
 
+// This page fetches authenticated financial data on the client.
+export const instant = false;
+
 import { PageHead } from "@/components/PageHead";
 import { Button } from "@/components/ui/button";
 import { getAdminSales, getMySales } from "@/lib/auth";

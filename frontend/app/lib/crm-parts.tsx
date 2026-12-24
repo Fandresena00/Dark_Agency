@@ -8,6 +8,8 @@ import {
   Lock,
   LockOpen,
   Video,
+  Check,
+  CircleAlert,
 } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useState } from "react";
@@ -22,7 +24,7 @@ function hue(name: string) {
   return 210 + (h % 90);
 }
 
-export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
+export function Avatar({ name, size = 40, src }: { name: string; size?: number; src?: string }) {
   const h = hue(name);
   return (
     <div
@@ -36,7 +38,7 @@ export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
         boxShadow: `inset 0 0 0 1px oklch(0.5 0.1 ${h} / 0.45)`,
       }}
     >
-      {name[0]}
+      {src ? <img src={src} alt="" className="h-full w-full rounded-full object-cover" /> : name[0]}
     </div>
   );
 }
@@ -266,6 +268,9 @@ export function MessageThread({
                 )}
               >
                 {formatAt(msg.at)}
+                {mine && msg.deliveryStatus === "SENDING" && <LoaderCircle className="ml-1 inline h-3 w-3 animate-spin" aria-label="Envoi en cours" />}
+                {mine && msg.deliveryStatus === "SENT" && <Check className="ml-1 inline h-3 w-3" aria-label="Envoyé" />}
+                {mine && msg.deliveryStatus === "FAILED" && <CircleAlert className="ml-1 inline h-3 w-3 text-destructive" aria-label="Échec de l’envoi" />}
               </p>
             </div>
           </div>

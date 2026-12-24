@@ -296,8 +296,8 @@ export default function ReseauxSociauxPage() {
                   className="min-w-0 border p-4"
                 >
                   <div className="flex min-w-0 items-center gap-4">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600">
-                      <Send className="h-5 w-5" aria-hidden="true" />
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-sky-500/10 text-sky-600">
+                      {account.profilePhotoUrl ? <img src={account.profilePhotoUrl} alt="" className="h-full w-full object-cover" /> : <Send className="h-5 w-5" aria-hidden="true" />}
                     </div>
                     <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">

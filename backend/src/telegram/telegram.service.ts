@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions';
 import { Api } from 'teleproto/tl';
@@ -27,6 +28,7 @@ const MAX_QUEUE_ENTRIES = 20;
 const MAX_PINNED_QUEUE_ENTRIES = 5;
 const QUEUE_IDLE_MS = 30 * 60_000;
 const QUEUE_CLEANUP_JOB = 'telegram.queue-cleanup';
+const PROFILE_PHOTO_FETCH_JOB = 'telegram.profile-photo.fetch';
 
 interface PendingLogin {
   addedById: string;
@@ -60,6 +62,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.pruneExpiredQueueEntries();
     });
     await this.jobs.schedule(QUEUE_CLEANUP_JOB, '* * * * *', {});
+    await this.jobs.registerWorker<{ socialMediaId: string; peerId?: string }>(PROFILE_PHOTO_FETCH_JOB, async ({ socialMediaId, peerId }) => {
+      const account = await this.prisma.socialMedia.findUnique({ where: { id: socialMediaId }, select: { addedBy: { select: { id: true, role: true } } } });
+      if (!account) return;
+      if (peerId) await this.getDialogProfilePhoto(socialMediaId, account.addedBy.id, account.addedBy.role, peerId);
+      else await this.getAccountProfilePhoto(socialMediaId, account.addedBy.id, account.addedBy.role);
+    });
     await this.pruneExpiredQueueEntries();
   }
 
@@ -99,6 +107,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         restrictedAccess: true,
         createdAt: true,
         updatedAt: true,
+        telegramPhotoStatus: true,
+        telegramPhotoContent: true,
+        telegramPhotoFetchedAt: true,
         addedBy: { select: { id: true, username: true, name: true } },
         accessGrants: {
           select: {
@@ -110,8 +121,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return accounts.map(({ accessGrants, ...account }) => ({
+    for (const account of accounts) {
+      if (!account.telegramPhotoFetchedAt || Date.now() - account.telegramPhotoFetchedAt.getTime() > 24 * 60 * 60_000) {
+        await this.prisma.socialMedia.update({ where: { id: account.id }, data: { telegramPhotoStatus: 'PENDING', telegramPhotoFetchedAt: new Date() } });
+        await this.jobs.enqueue(PROFILE_PHOTO_FETCH_JOB, { socialMediaId: account.id }).catch(() => undefined);
+      }
+    }
+    return accounts.map(({ accessGrants, telegramPhotoContent, ...account }) => ({
       ...account,
+      profilePhotoUrl: account.telegramPhotoStatus === 'AVAILABLE' && telegramPhotoContent ? `/telegram/${account.id}/profile-photo` : null,
       connected: true,
       accessGrants: isAdmin
         ? accessGrants.map((grant) => grant.user)
@@ -242,11 +260,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { socialMediaId_telegramPeerId: { socialMediaId, telegramPeerId: peerId } },
         create: { socialMediaId, telegramPeerId: peerId, title: dialog.title ?? dialog.name ?? 'Conversation', username: dialog.entity && 'username' in dialog.entity ? String(dialog.entity.username ?? '') || null : null, kind: dialog.isUser ? 'USER' : dialog.isGroup ? 'GROUP' : dialog.isChannel ? 'CHANNEL' : 'UNKNOWN', lastTelegramMessageId: dialog.message?.id, lastMessageAt: dialog.message?.date ? new Date(dialog.message.date * 1000) : null },
         update: { title: dialog.title ?? dialog.name ?? 'Conversation', lastTelegramMessageId: dialog.message?.id, lastMessageAt: dialog.message?.date ? new Date(dialog.message.date * 1000) : null },
-        select: { id: true },
+        select: { id: true, telegramPhotoStatus: true, telegramPhotoContent: true, telegramPhotoFetchedAt: true },
       });
     }));
+    for (let index = 0; index < dialogs.length; index++) {
+      const cached = local[index];
+      if (cached && (!cached.telegramPhotoFetchedAt || Date.now() - cached.telegramPhotoFetchedAt.getTime() > 24 * 60 * 60_000)) {
+        const peerId = dialogs[index]!.id?.toString() ?? '';
+        await this.prisma.telegramConversation.update({ where: { id: cached.id }, data: { telegramPhotoStatus: 'PENDING', telegramPhotoFetchedAt: new Date() } });
+        await this.jobs.enqueue(PROFILE_PHOTO_FETCH_JOB, { socialMediaId, peerId }).catch((error) => this.logger.warn(`Unable to queue Telegram profile photo fetch: ${error instanceof Error ? error.message : 'unknown error'}`));
+      }
+    }
     return dialogs.map((dialog, index) => ({
       conversationId: local[index]?.id ?? null,
+      profilePhotoUrl: local[index]?.telegramPhotoStatus === 'AVAILABLE' && local[index]?.telegramPhotoContent ? `/telegram/${socialMediaId}/dialogs/${encodeURIComponent(dialog.id?.toString() ?? '')}/profile-photo` : null,
       peerId: dialog.id?.toString() ?? '',
       title: dialog.title ?? dialog.name ?? 'Conversation',
       unreadCount: dialog.unreadCount,
@@ -485,23 +512,80 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async getDialogProfilePhoto(
+    socialMediaId: string,
+    userId: string,
+    role: UserRole,
+    peerId: string,
+  ) {
+    const conversation = await this.prisma.telegramConversation.findUnique({
+      where: { socialMediaId_telegramPeerId: { socialMediaId, telegramPeerId: peerId } },
+      select: { telegramPhotoContent: true, telegramPhotoMimeType: true, telegramPhotoFetchedAt: true },
+    });
+    // Cached images are refreshed at most once daily and remain available if Telegram is temporarily down.
+    if (conversation?.telegramPhotoContent && conversation.telegramPhotoMimeType && conversation.telegramPhotoFetchedAt && Date.now() - conversation.telegramPhotoFetchedAt.getTime() < 24 * 60 * 60_000) {
+      return { buffer: Buffer.from(conversation.telegramPhotoContent), mimeType: conversation.telegramPhotoMimeType };
+    }
+    try {
+      const client = await this.getClient(socialMediaId, userId, role);
+      const peer = await this.resolvePeer(socialMediaId, client, peerId);
+      const downloaded = await client.downloadProfilePhoto(peer);
+      const buffer = Buffer.isBuffer(downloaded) ? downloaded : undefined;
+      if (!buffer?.length || buffer.length > 5 * 1024 * 1024) {
+        await this.prisma.telegramConversation.updateMany({ where: { socialMediaId, telegramPeerId: peerId }, data: { telegramPhotoStatus: 'NOT_AVAILABLE', telegramPhotoFetchedAt: new Date() } });
+        return conversation?.telegramPhotoContent && conversation.telegramPhotoMimeType ? { buffer: Buffer.from(conversation.telegramPhotoContent), mimeType: conversation.telegramPhotoMimeType } : null;
+      }
+      const hash = createHash('sha256').update(buffer).digest('hex');
+      await this.prisma.telegramConversation.updateMany({ where: { socialMediaId, telegramPeerId: peerId }, data: { telegramPhotoContent: Uint8Array.from(buffer), telegramPhotoMimeType: 'image/jpeg', telegramPhotoHash: hash, telegramPhotoStatus: 'AVAILABLE', telegramPhotoFetchedAt: new Date() } });
+      return { buffer, mimeType: 'image/jpeg' };
+    } catch (error) {
+      this.logger.warn(`Unable to fetch Telegram profile photo for ${socialMediaId}/${peerId}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      await this.prisma.telegramConversation.updateMany({ where: { socialMediaId, telegramPeerId: peerId }, data: { telegramPhotoStatus: 'FAILED', telegramPhotoFetchedAt: new Date() } });
+      return conversation?.telegramPhotoContent && conversation.telegramPhotoMimeType ? { buffer: Buffer.from(conversation.telegramPhotoContent), mimeType: conversation.telegramPhotoMimeType } : null;
+    }
+  }
+
+  async getAccountProfilePhoto(socialMediaId: string, userId: string, role: UserRole) {
+    const account = await this.prisma.socialMedia.findUnique({ where: { id: socialMediaId }, select: { telegramPhotoContent: true, telegramPhotoMimeType: true, telegramPhotoFetchedAt: true } });
+    if (!account) return null;
+    if (account.telegramPhotoContent && account.telegramPhotoMimeType && account.telegramPhotoFetchedAt && Date.now() - account.telegramPhotoFetchedAt.getTime() < 24 * 60 * 60_000) return { buffer: Buffer.from(account.telegramPhotoContent), mimeType: account.telegramPhotoMimeType };
+    try {
+      const client = await this.getClient(socialMediaId, userId, role);
+      const downloaded = await client.downloadProfilePhoto('me'); const buffer = Buffer.isBuffer(downloaded) ? downloaded : undefined;
+      if (!buffer?.length || buffer.length > 5 * 1024 * 1024) { await this.prisma.socialMedia.update({ where: { id: socialMediaId }, data: { telegramPhotoStatus: 'NOT_AVAILABLE', telegramPhotoFetchedAt: new Date() } }); return null; }
+      await this.prisma.socialMedia.update({ where: { id: socialMediaId }, data: { telegramPhotoContent: Uint8Array.from(buffer), telegramPhotoMimeType: 'image/jpeg', telegramPhotoHash: createHash('sha256').update(buffer).digest('hex'), telegramPhotoStatus: 'AVAILABLE', telegramPhotoFetchedAt: new Date() } });
+      return { buffer, mimeType: 'image/jpeg' };
+    } catch (error) { this.logger.warn(`Unable to fetch Telegram account profile photo for ${socialMediaId}: ${error instanceof Error ? error.message : 'unknown error'}`); await this.prisma.socialMedia.update({ where: { id: socialMediaId }, data: { telegramPhotoStatus: 'FAILED', telegramPhotoFetchedAt: new Date() } }); return null; }
+  }
+
   async sendMessage(
     socialMediaId: string,
     userId: string,
     role: UserRole,
     peerId: string,
     text: string,
+    clientRequestId: string = crypto.randomUUID(),
   ) {
+    const conversation = await this.prisma.telegramConversation.findUnique({ where: { socialMediaId_telegramPeerId: { socialMediaId, telegramPeerId: peerId } }, select: { id: true } });
+    if (!conversation) throw new NotFoundException('Conversation Telegram introuvable.');
+    const outgoing = await this.prisma.telegramOutboundMessage.upsert({
+      where: { socialMediaId_clientRequestId: { socialMediaId, clientRequestId } },
+      create: { socialMediaId, conversationId: conversation.id, clientRequestId, text, status: 'PENDING' },
+      update: {},
+    });
+    if (outgoing.status === 'SENT') return { id: outgoing.telegramMessageId, text: outgoing.text, date: Math.floor((outgoing.updatedAt ?? outgoing.createdAt).getTime() / 1000), outgoing: true, deliveryStatus: 'SENT', clientRequestId };
+    await this.prisma.telegramOutboundMessage.update({ where: { id: outgoing.id }, data: { status: 'SENDING', attemptCount: { increment: 1 }, lastAttemptAt: new Date(), failureReason: null } });
     const client = await this.getClient(socialMediaId, userId, role);
     const peer = await this.resolvePeer(socialMediaId, client, peerId);
-    const message = await client.sendMessage(peer, { message: text });
-    await this.touchQueueActivity(userId, socialMediaId, peerId);
-    return {
-      id: message.id,
-      text: message.message ?? '',
-      date: message.date,
-      outgoing: message.out,
-    };
+    try {
+      const message = await client.sendMessage(peer, { message: text });
+      await this.prisma.telegramOutboundMessage.update({ where: { id: outgoing.id }, data: { status: 'SENT', telegramMessageId: message.id } });
+      await this.touchQueueActivity(userId, socialMediaId, peerId);
+      return { id: message.id, text: message.message ?? '', date: message.date, outgoing: message.out, deliveryStatus: 'SENT', clientRequestId };
+    } catch (error) {
+      await this.prisma.telegramOutboundMessage.update({ where: { id: outgoing.id }, data: { status: 'FAILED', failureReason: error instanceof Error ? error.message.slice(0, 500) : 'Telegram send failed' } });
+      throw error;
+    }
   }
 
   async updateAccess(

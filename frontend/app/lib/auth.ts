@@ -148,6 +148,7 @@ export type TelegramAccount = {
   connected: boolean;
   createdAt: string;
   updatedAt: string;
+  profilePhotoUrl: string | null;
 };
 
 export type CreatorModel = {
@@ -159,8 +160,11 @@ export type CreatorModel = {
   notes?: string | null;
 };
 
+export type AvailableMediaModel = CreatorModel & { socialMedia: { id: string; displayName: string | null; phoneNumber: string; telegramUserId: string | null; telegramSync: { status: string } | null } | null; synchronized: boolean };
+
 export type TelegramDialog = {
   conversationId: string | null;
+  profilePhotoUrl: string | null;
   peerId: string;
   title: string;
   unreadCount: number;
@@ -222,6 +226,8 @@ export function getTelegramAccounts() {
 export function getCreatorModels() {
   return request<CreatorModel[]>("/models");
 }
+
+export function getAvailableMediaModels() { return request<AvailableMediaModel[]>("/admin/models/available"); }
 
 export type CreatorModelInput = {
   name: string;
@@ -333,10 +339,11 @@ export function sendTelegramMessage(
   id: string,
   peerId: string,
   message: string,
+  clientRequestId?: string,
 ) {
-  return request<Pick<TelegramMessage, "id" | "text" | "date" | "outgoing">>(
+  return request<Pick<TelegramMessage, "id" | "text" | "date" | "outgoing"> & { deliveryStatus: "SENT"; clientRequestId: string }>(
     `/telegram/${id}/messages`,
-    { method: "POST", body: JSON.stringify({ peerId, message }) },
+    { method: "POST", body: JSON.stringify({ peerId, message, clientRequestId }) },
   );
 }
 
@@ -559,7 +566,7 @@ export function getWorkspaceSales(from?: string, to?: string) {
   return request<WorkspaceSale[]>(`/workspace/sales${suffix}`);
 }
 
-export function getPpvPrice(mediaId: string) { return request<PpvPrice>(`/ppv/prices/${mediaId}`); }
+export function getPpvPrice(mediaId: string, socialMediaId: string, conversationId: string) { return request<PpvPrice>(`/ppv/prices/${mediaId}?${new URLSearchParams({ socialMediaId, conversationId })}`); }
 export function createPpvOrder(input: { socialMediaId: string; conversationId: string; mediaId: string }) { return request<PpvOrder>("/ppv/orders", { method: "POST", body: JSON.stringify(input) }); }
 export function createPpvPaymentLink(orderId: string) { return request<{ orderId: string; paymentId: string; paymentUrl: string }>(`/ppv/orders/${orderId}/payment-link`, { method: "POST" }); }
 export function getPayments(query: Record<string, string | number | undefined> = {}) {

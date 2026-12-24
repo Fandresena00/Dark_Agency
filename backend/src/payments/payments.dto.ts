@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 
 export class CreatePpvOrderDto {
@@ -13,8 +14,8 @@ export class SetPpvPriceDto {
 }
 
 export class PaymentQueryDto {
-  @IsOptional() @IsInt() @Min(1) @Max(100) limit = 50;
-  @IsOptional() @IsInt() @Min(0) page = 0;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 50;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) page = 0;
   @IsOptional() @IsString() status?: string;
   @IsOptional() @IsUUID() chatterId?: string;
   @IsOptional() @IsUUID() customerId?: string;

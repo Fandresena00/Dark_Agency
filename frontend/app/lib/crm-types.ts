@@ -52,6 +52,7 @@ export type Message = {
   telegramPeerId?: string | undefined;
   isTelegramNotification?: boolean | undefined;
   telegramNotificationText?: string | undefined;
+  deliveryStatus?: "PENDING" | "SENDING" | "SENT" | "FAILED" | undefined;
 };
 export type Conversation = {
   id: string;
@@ -71,6 +72,7 @@ export type Conversation = {
   spent: number;
   messages: Message[];
   profileUrl?: string | undefined;
+  profilePhotoUrl?: string | undefined;
 };
 /** `global` : visible par toute l'équipe, créé par un manager/admin. `personal` : visible uniquement par son auteur. */
 export type Script = {

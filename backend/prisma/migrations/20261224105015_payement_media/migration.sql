@@ -1,0 +1,2 @@
+-- RenameIndex
+ALTER INDEX "TelegramConversation_telegramPhotoStatus_telegramPhotoFetchedAt" RENAME TO "TelegramConversation_telegramPhotoStatus_telegramPhotoFetch_idx";
